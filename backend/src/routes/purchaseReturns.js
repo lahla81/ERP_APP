@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const pool = require('../config/db');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { formatDateOnly, deductFromOldestBatches } = require('../utils/batches');
 
 const router = express.Router();
 
@@ -92,6 +93,11 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
     for (const item of items) {
       const productId = Number(item?.product_id);
       const qty = Number(item?.quantity);
+      const rawBatchId = item?.batch_id;
+      const batchId =
+        rawBatchId === '' || rawBatchId === null || rawBatchId === undefined
+          ? null
+          : Number(rawBatchId);
 
       if (!Number.isInteger(productId) || productId <= 0) {
         await client.query('ROLLBACK');
@@ -100,6 +106,10 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
       if (!Number.isFinite(qty) || qty <= 0) {
         await client.query('ROLLBACK');
         return res.status(400).json({ message: 'كمية كل صنف في المرتجع يجب أن تكون أكبر من صفر' });
+      }
+      if (batchId !== null && (!Number.isInteger(batchId) || batchId <= 0)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'معرّف التشغيلة (batch_id) غير صالح' });
       }
 
       const prodRes = await client.query(
@@ -148,6 +158,7 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
         quantity: qty,
         unit_cost: cost,
         subtotal,
+        batch_id: batchId,
       });
     }
 
@@ -171,10 +182,20 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
         [ret.id, vi.product_id, vi.product_name, vi.quantity, vi.unit_cost, vi.subtotal]
       );
 
-      await client.query(
-        'UPDATE products SET stock_qty = stock_qty - $1 WHERE id = $2',
-        [vi.quantity, vi.product_id]
+      // خصم الكمية من التشغيلة المحددة أو تلقائياً من الأقرب انتهاءً / الأقدم (FEFO -> FIFO)
+      const { allocations } = await deductFromOldestBatches(
+        client,
+        vi.product_id,
+        vi.quantity,
+        vi.batch_id || null
       );
+
+      const batchNote = allocations
+        .map((a) => {
+          const expStr = formatDateOnly(a.expiry_date);
+          return `تشغيلة #${a.batch_id} (×${a.quantity}${expStr ? ` / صلاحية: ${expStr}` : ''})`;
+        })
+        .join('، ');
 
       await client.query(
         `INSERT INTO stock_movements (product_id, change_qty, movement_type, reference_id, notes, user_id)
@@ -183,7 +204,7 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
           vi.product_id,
           -vi.quantity,
           ret.id,
-          `مرتجع مشتريات ${returnNumber}${cleanReason ? ` - ${cleanReason}` : ''}`,
+          `مرتجع مشتريات ${returnNumber}${cleanReason ? ` - ${cleanReason}` : ''} | ${batchNote}`,
           userId,
         ]
       );
@@ -203,7 +224,7 @@ router.post('/', authenticate, authorize('inventory.manage'), async (req, res) =
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('CREATE PURCHASE RETURN ERROR:', err);
-    res.status(500).json({ message: err.message });
+    res.status(err.status || 500).json({ message: err.message });
   } finally {
     client.release();
   }

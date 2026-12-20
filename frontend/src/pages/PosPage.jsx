@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import axios from 'axios';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Search,
   ShoppingCart,
@@ -31,35 +30,25 @@ import {
   Save,
   DollarSign,
 } from 'lucide-react';
+import { api } from '../api/client';
+import {
+  INVOICE_STATUS_META,
+  PAYMENT_LABELS,
+  PAYMENT_STATUS_META,
+  formatDateTime,
+  formatMoney,
+  formatQty,
+  resolveAssetUrl,
+} from '../utils/format';
+import { printSaleReceipt } from '../utils/print';
 import PartialReturnModal from '../components/PartialReturnModal';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-const SERVER_URL = API_URL.replace(/\/api\/?$/, '');
+/* --------------------------------------------------------------------------
+   1. الثوابت وإعدادات شاشة نقطة البيع
+      (إعدادات الطابعة الافتراضية وبناء الإيصال موجودة الآن في utils/print.js)
+   -------------------------------------------------------------------------- */
 const HELD_INVOICES_KEY = 'pos_held_invoices';
 
-// إعدادات الطابعة الافتراضية (جاهزة للربط المباشر ببرنامج/خدمة الطباعة عند برمجتها لاحقاً)
-const DEFAULT_PRINTER_CONFIG = {
-  mode: 'browser_default', // خيارات مستقبلية: 'backend_api' | 'local_agent'
-  printerName: 'DEFAULT',
-  apiEndpoint: null, // مثال مستقبلي: `${API_URL}/pos/print`
-};
-
-const getAuthToken = () =>
-  localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
-
-const posApi = axios.create({
-  baseURL: `${API_URL}/pos`,
-});
-
-posApi.interceptors.request.use((config) => {
-  const token = getAuthToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
-// طرق الدفع الأساسية (للكاش/البطاقة/المحفظة والأجل وسداد جزء من الفاتورة)
 const PAYMENT_MODES = [
   { id: 'cash', label: 'نقدي', Icon: Banknote },
   { id: 'visa', label: 'فيزا', Icon: CreditCard },
@@ -69,7 +58,6 @@ const PAYMENT_MODES = [
   { id: 'partial', label: 'سداد', Icon: DollarSign },
 ];
 
-// الطرق المسموحة لسداد الجزء المدفوع في وضع "سداد"
 const SETTLEMENT_METHODS = [
   { id: 'cash', label: 'نقدي', Icon: Banknote },
   { id: 'visa', label: 'فيزا', Icon: CreditCard },
@@ -77,190 +65,27 @@ const SETTLEMENT_METHODS = [
   { id: 'wallet', label: 'محفظة', Icon: Wallet },
 ];
 
-const PAYMENT_LABELS = {
-  cash: 'نقدي',
-  visa: 'فيزا',
-  instapay: 'إنستاباي',
-  wallet: 'محفظة إلكترونية',
-  credit: 'آجل',
+const getProductPrice = (product) => Number(product.price ?? product.sale_price ?? 0);
+const getProductStock = (product) => Number(product.stock ?? product.stock_qty ?? 0);
+
+const getInvoicePaymentStatus = (invoice) => {
+  if (invoice.payment_status) return invoice.payment_status;
+  if (String(invoice.payment_method || '').toLowerCase() === 'credit') return 'UNPAID';
+  if (Number(invoice.remaining_amount || 0) > 0) return 'PARTIAL';
+  return 'PAID';
 };
 
-const PAYMENT_STATUS_META = {
-  PAID: { text: 'مدفوعة', cls: 'df-pos-badge-success' },
-  PARTIAL: { text: 'سداد جزئي', cls: 'df-pos-badge-warning' },
-  UNPAID: { text: 'آجل', cls: 'df-pos-badge-danger' },
-};
-
-const INVOICE_STATUS_META = {
-  COMPLETED: { text: 'مكتملة', cls: 'df-pos-badge-success' },
-  PARTIAL_RETURN: { text: 'مرتجع جزئي', cls: 'df-pos-badge-warning' },
-  RETURNED: { text: 'مرتجع كلي', cls: 'df-pos-badge-danger' },
-};
-
-const formatMoney = (value) => Number(value || 0).toFixed(2);
-
-const formatDateTime = (value) => {
-  if (!value) return '-';
-  try {
-    return new Date(value).toLocaleString('ar-EG');
-  } catch {
-    return String(value);
-  }
-};
-
-const escapeHtml = (str) =>
-  String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-
-// توليد كود HTML لإيصال حراري 80mm
-const buildThermalReceiptHtml = (inv) => {
-  const payMethod = String(inv.payment_method || '').toLowerCase();
-  const payStatus =
-    inv.payment_status ||
-    (payMethod === 'credit'
-      ? 'UNPAID'
-      : Number(inv.remaining_amount || 0) > 0
-      ? 'PARTIAL'
-      : 'PAID');
-  const payStatusText =
-    payStatus === 'UNPAID'
-      ? 'آجل (غير مسددة)'
-      : payStatus === 'PARTIAL'
-      ? 'سداد جزئي'
-      : 'مدفوعة بالكامل';
-
-  const remaining = Number(inv.remaining_amount || 0);
-  const change = Number(inv.change_amount || 0);
-
-  const rowsHtml = (inv.items || [])
-    .map(
-      (item) => `
-      <tr>
-        <td style="text-align:right;padding:4px 0;">${escapeHtml(item.product_name || item.name)}</td>
-        <td style="text-align:center;">${escapeHtml(item.quantity)}</td>
-        <td style="text-align:center;">${formatMoney(item.unit_price || item.price)}</td>
-        <td style="text-align:left;font-weight:bold;">${formatMoney(item.subtotal ?? (item.unit_price || item.price) * item.quantity)}</td>
-      </tr>`
-    )
-    .join('');
-
-  return `
-    <!doctype html>
-    <html dir="rtl" lang="ar">
-      <head>
-        <meta charset="utf-8" />
-        <title>إيصال ${escapeHtml(inv.invoice_number || inv.id)}</title>
-        <style>
-          @page { size: 80mm auto; margin: 2mm; }
-          body { font-family: 'Cairo', Arial, sans-serif; width: 74mm; margin: 0 auto; padding: 6px; font-size: 12px; color: #000; }
-          h2 { text-align: center; margin: 0 0 3px; font-size: 17px; }
-          p { margin: 2px 0; }
-          .line { border-top: 1px dashed #333; margin: 7px 0; }
-          table { width: 100%; border-collapse: collapse; font-size: 11px; }
-          th { border-bottom: 1.5px solid #000; padding: 4px 0; }
-          .row { display: flex; justify-content: space-between; margin: 3px 0; }
-          .net { font-size: 14px; font-weight: bold; border-top: 1px solid #000; padding-top: 4px; margin-top: 4px; }
-          .due { font-size: 13px; font-weight: bold; border: 1px solid #000; padding: 3px 5px; margin-top: 5px; }
-        </style>
-      </head>
-      <body>
-        <h2>هيلثي دمنهور</h2>
-        <p style="text-align:center;">فاتورة مبيعات: <strong>${escapeHtml(inv.invoice_number || inv.id)}</strong></p>
-        <p style="text-align:center;font-size:11px;">${escapeHtml(formatDateTime(inv.created_at))}</p>
-        <div class="line"></div>
-        <p>العميل: <strong>${escapeHtml(inv.customer_name || 'عميل نقدي')}</strong></p>
-        <p>طريقة الدفع: <strong>${escapeHtml(PAYMENT_LABELS[payMethod] || inv.payment_method)}</strong> — (${escapeHtml(payStatusText)})</p>
-        <div class="line"></div>
-        <table>
-          <thead>
-            <tr>
-              <th style="text-align:right;">الصنف</th>
-              <th>الكمية</th>
-              <th>السعر</th>
-              <th style="text-align:left;">الإجمالي</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-        <div class="line"></div>
-        <div class="row"><span>الإجمالي الفرعي:</span><span>${formatMoney(inv.subtotal)} ج.م</span></div>
-        ${Number(inv.discount || 0) > 0 ? `<div class="row"><span>الخصم:</span><span>${formatMoney(inv.discount)} ج.م</span></div>` : ''}
-        <div class="row net"><span>الصافي:</span><span>${formatMoney(inv.total_amount ?? inv.total)} ج.م</span></div>
-        <div class="row"><span>المسدد:</span><span>${formatMoney(inv.paid_amount)} ج.م</span></div>
-        ${remaining > 0 ? `<div class="row due"><span>المتبقي (آجل):</span><span>${formatMoney(remaining)} ج.م</span></div>` : ''}
-        ${change > 0 ? `<div class="row"><span>الباقي للعميل:</span><span>${formatMoney(change)} ج.م</span></div>` : ''}
-        <div class="line"></div>
-        <p style="text-align:center;margin-top:8px;">شكراً لتسوقكم من هيلثي دمنهور</p>
-      </body>
-    </html>
-  `;
-};
-
-// تنسيقات CSS مدمجة ومعزولة بالكامل بأسلوب دفترة ERP/POS
-const DAFTRA_POS_STYLES = `
-.df-pos-root, .df-pos-root *, .df-pos-root *::before, .df-pos-root *::after {
-  box-sizing: border-box;
-}
-.df-pos-root {
-  direction: rtl;
-  font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
-  background: #eef2f6;
-  color: #1e293b;
-  min-height: calc(100vh - 82px);
-  padding: 12px;
-  font-size: 13px;
-  line-height: 1.45;
-  border-radius: 6px;
-}
-.df-pos-num {
-  font-variant-numeric: tabular-nums;
-}
-
-/* الهيدر العلوي بأسلوب شريط دفترة */
-.df-pos-topbar {
-  background: #ffffff;
-  border: 1px solid #dce3ec;
-  border-top: 3px solid #0b74de;
-  border-radius: 8px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-.df-pos-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.df-pos-brand-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: #1b2a4a;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.df-pos-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.df-pos-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 800;
-  color: #1b2a4a;
+/* --------------------------------------------------------------------------
+   2. تنسيقات خاصة بشاشة فاتورة البيع فقط
+      (الأزرار، الجداول، اللوحات، الشارات، التنبيهات، والنوافذ تأتي من daftra.css)
+   -------------------------------------------------------------------------- */
+const POS_STYLES = `
+.df-pos-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  background: currentColor;
 }
 .df-pos-meta {
   display: flex;
@@ -269,216 +94,28 @@ const DAFTRA_POS_STYLES = `
   gap: 12px;
   margin-top: 2px;
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--df-text-muted);
 }
 .df-pos-meta-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
-.df-pos-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-/* الشارات (Badges) */
-.df-pos-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-.df-pos-badge-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.df-pos-badge-success {
-  background: #e8f8ee;
-  color: #15803d;
-  border-color: #b8e6c9;
-}
-.df-pos-badge-success .df-pos-badge-dot { background: #16a34a; }
-.df-pos-badge-warning {
-  background: #fff7e6;
-  color: #b45309;
-  border-color: #fcd892;
-}
-.df-pos-badge-danger {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #fecaca;
-}
-.df-pos-badge-danger .df-pos-badge-dot { background: #dc2626; }
-.df-pos-badge-info {
-  background: #eaf4ff;
-  color: #0b74de;
-  border-color: #bfdbfe;
-}
-.df-pos-badge-muted {
-  background: #f1f5f9;
-  color: #475569;
-  border-color: #dce3ec;
-}
-
-/* الأزرار القياسية لدفترة */
-.df-pos-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  font-family: inherit;
-  border: 1px solid #dce3ec;
-  background: #ffffff;
-  color: #1e293b;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  white-space: nowrap;
-}
-.df-pos-btn:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
-.df-pos-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.df-pos-btn-primary { background: #0b74de; border-color: #0b74de; color: #ffffff; }
-.df-pos-btn-primary:hover:not(:disabled) { background: #085db4; border-color: #085db4; }
-.df-pos-btn-soft-primary { background: #eaf4ff; border-color: #bfdbfe; color: #0b74de; }
-.df-pos-btn-soft-primary:hover:not(:disabled) { background: #dbeafe; }
-.df-pos-btn-success { background: #16a34a; border-color: #16a34a; color: #ffffff; }
-.df-pos-btn-success:hover:not(:disabled) { background: #15803d; border-color: #15803d; }
-.df-pos-btn-warning { background: #fff7e6; border-color: #f5c976; color: #92400e; }
-.df-pos-btn-warning:hover:not(:disabled) { background: #fef0cd; }
-.df-pos-btn-danger { background: #dc2626; border-color: #dc2626; color: #ffffff; }
-.df-pos-btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
-.df-pos-btn-soft-danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-.df-pos-btn-soft-danger:hover:not(:disabled) { background: #fee2e2; }
-.df-pos-btn-sm { padding: 4px 8px; font-size: 11px; }
-.df-pos-btn-block { width: 100%; padding: 10px 14px; font-size: 13px; }
 .df-pos-count-pill {
   background: #fde68a;
   color: #78350f;
-  border-radius: 4px;
+  border-radius: var(--df-radius-sm);
   padding: 0 5px;
   font-size: 11px;
   font-weight: 800;
 }
-
-/* شريط التنبيه */
-.df-pos-alert {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  margin-bottom: 12px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  font-size: 12.5px;
-  font-weight: 700;
+.df-pos-input-required {
+  border-color: var(--df-warning) !important;
+  background: #fffbeb !important;
 }
-.df-pos-alert-success { background: #e8f8ee; border-color: #b8e6c9; color: #15803d; }
-.df-pos-alert-error { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-.df-pos-alert-warning { background: #fff7e6; border-color: #fcd892; color: #92400e; }
-.df-pos-alert-info { background: #eaf4ff; border-color: #bfdbfe; color: #085db4; }
-.df-pos-alert-close {
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  padding: 2px;
-  display: inline-flex;
-  opacity: 0.75;
-}
-.df-pos-alert-close:hover { opacity: 1; }
-
-/* حقول الإدخال */
-.df-pos-input {
-  width: 100%;
-  padding: 7px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #ffffff;
-  color: #1e293b;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.df-pos-input:focus {
-  border-color: #0b74de;
-  box-shadow: 0 0 0 3px rgba(11, 116, 222, 0.12);
-}
-.df-pos-input.is-required {
-  border-color: #d97706;
-  background: #fffbeb;
-}
-.df-pos-input.is-required:focus {
-  border-color: #b45309;
-  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16);
-}
-.df-pos-input:disabled { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
-.df-pos-input-wrap { position: relative; flex: 1; }
-.df-pos-input-icon {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: #94a3b8;
-  pointer-events: none;
-  display: flex;
-}
-.df-pos-input-with-icon { padding-right: 32px; }
-.df-pos-label {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #475569;
-}
-.df-pos-field-hint {
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #b45309;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* البطاقات وشاشة فتح الوردية */
-.df-pos-panel {
-  background: #ffffff;
-  border: 1px solid #dce3ec;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-.df-pos-panel-header {
-  background: #1b2a4a;
-  color: #ffffff;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.df-pos-panel-title {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.df-pos-input-required:focus {
+  border-color: var(--df-warning-text) !important;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16) !important;
 }
 .df-pos-center-card {
   max-width: 460px;
@@ -491,47 +128,183 @@ const DAFTRA_POS_STYLES = `
   gap: 14px;
 }
 
-/* تقسيم نقطة البيع */
-.df-pos-grid {
+/* الشريط العلوي: البحث + طرق الدفع + عدد الأصناف + إجمالي الفاتورة */
+.df-pos-command-bar {
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-lg);
+  padding: 10px 12px;
+  margin-bottom: 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1.38fr) minmax(370px, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(250px, 1.15fr) minmax(300px, 1.2fr) auto;
+  gap: 10px;
+  align-items: stretch;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06);
 }
-@media (max-width: 1040px) {
-  .df-pos-grid {
-    grid-template-columns: 1fr;
-  }
+.df-pos-cmd-search,
+.df-pos-cmd-pay {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
 }
-
-/* شريط البحث والتصفية داخل عمود الأصناف */
-.df-pos-catalog-bar {
-  background: #f8fafc;
-  border-bottom: 1px solid #dce3ec;
-  padding: 12px;
+.df-pos-cmd-pay {
+  padding-right: 10px;
+  border-right: 1px solid var(--df-border-light);
 }
 .df-pos-search-form {
   display: flex;
   gap: 6px;
   align-items: stretch;
 }
-.df-pos-filter-row {
-  margin-top: 10px;
+.df-pos-cmd-kpis {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding-right: 10px;
+  border-right: 1px solid var(--df-border-light);
+}
+.df-pos-kpi-count {
+  min-width: 112px;
+  background: var(--df-bg-subtle);
+  border: 1px solid var(--df-border-strong);
+  border-radius: var(--df-radius-lg);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.df-pos-kpi-count-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--df-text-secondary);
+  line-height: 1.2;
+}
+.df-pos-kpi-count-val {
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--df-navy);
+  line-height: 1.15;
+  margin-top: 2px;
+}
+.df-pos-kpi-count-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--df-text-muted);
+  margin-top: 1px;
+  white-space: nowrap;
+}
+.df-pos-kpi-total {
+  min-width: 195px;
+  background: var(--df-navy);
+  border: 2px solid var(--df-primary);
+  border-radius: var(--df-radius-lg);
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #ffffff;
+}
+.df-pos-kpi-total.is-credit { border-color: #ef4444; }
+.df-pos-kpi-total.is-partial { border-color: #f59e0b; }
+.df-pos-kpi-total-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+  line-height: 1.2;
+}
+.df-pos-kpi-total-val {
+  font-size: 30px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.15;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.df-pos-kpi-total-unit {
+  font-size: 14px;
+  font-weight: 700;
+  color: #bae6fd;
+  margin-right: 4px;
+}
+.df-pos-kpi-total-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+.df-pos-kpi-total-sub.is-danger { color: #fecaca; }
+
+/* شبكة طرق الدفع */
+.df-pos-pay-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.df-pos-pay-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--df-radius-md);
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: #334155;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.df-pos-pay-btn:hover { background: #f8fafc; border-color: var(--df-border-strong); }
+.df-pos-pay-btn.active {
+  background: var(--df-primary);
+  border-color: var(--df-primary);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(11, 116, 222, 0.25);
+}
+.df-pos-pay-btn.is-credit.active {
+  background: var(--df-danger);
+  border-color: var(--df-danger);
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+.df-pos-pay-btn.is-partial.active {
+  background: var(--df-warning);
+  border-color: var(--df-warning);
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
+}
+
+/* التقسيم الرئيسي (الأصناف | الفاتورة) */
+.df-pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(370px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+/* شريط التصفية ومبدّل العرض */
+.df-pos-catalog-bar {
+  background: #f8fafc;
+  border-bottom: 1px solid var(--df-border);
+  padding: 10px 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.df-pos-filter-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
+.df-pos-filter-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .df-pos-tab {
-  border: 1px solid #dce3ec;
-  background: #ffffff;
-  color: #475569;
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: var(--df-text-secondary);
   border-radius: 5px;
   padding: 4px 10px;
   font-size: 11.5px;
@@ -541,32 +314,29 @@ const DAFTRA_POS_STYLES = `
 }
 .df-pos-tab:hover { background: #f1f5f9; }
 .df-pos-tab.active {
-  background: #0b74de;
-  border-color: #0b74de;
+  background: var(--df-primary);
+  border-color: var(--df-primary);
   color: #ffffff;
 }
 .df-pos-view-switch {
   display: inline-flex;
-  border: 1px solid #dce3ec;
+  border: 1px solid var(--df-border);
   border-radius: 5px;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--df-bg-surface);
 }
 .df-pos-view-btn {
   border: 0;
   background: transparent;
-  color: #64748b;
+  color: var(--df-text-muted);
   padding: 5px 8px;
   cursor: pointer;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
-.df-pos-view-btn + .df-pos-view-btn { border-right: 1px solid #dce3ec; }
-.df-pos-view-btn.active { background: #1b2a4a; color: #ffffff; }
+.df-pos-view-btn + .df-pos-view-btn { border-right: 1px solid var(--df-border); }
+.df-pos-view-btn.active { background: var(--df-navy); color: #ffffff; }
 
-/* شبكة بطاقات الأصناف بأسلوب دفترة */
-.df-pos-catalog-body { padding: 12px; }
+/* بطاقات الأصناف */
 .df-pos-products-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -576,13 +346,12 @@ const DAFTRA_POS_STYLES = `
   padding-left: 3px;
 }
 .df-pos-product-card {
-  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border: 1px solid #dce3ec;
+  border: 1px solid var(--df-border);
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--df-bg-surface);
   padding: 0;
   overflow: hidden;
   text-align: right;
@@ -591,7 +360,7 @@ const DAFTRA_POS_STYLES = `
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 .df-pos-product-card:hover:not(:disabled) {
-  border-color: #0b74de;
+  border-color: var(--df-primary);
   box-shadow: 0 4px 10px rgba(11, 116, 222, 0.12);
   transform: translateY(-1px);
 }
@@ -603,14 +372,14 @@ const DAFTRA_POS_STYLES = `
 .df-pos-product-thumb {
   width: 100%;
   height: 88px;
-  background: #f4f7fb;
-  border-bottom: 1px solid #edf2f7;
+  background: var(--df-bg-subtle);
+  border-bottom: 1px solid var(--df-border-light);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   position: relative;
-  color: #94a3b8;
+  color: var(--df-text-faint);
 }
 .df-pos-product-thumb img {
   width: 100%;
@@ -625,12 +394,12 @@ const DAFTRA_POS_STYLES = `
   font-size: 10px;
   font-weight: 800;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--df-radius-sm);
   border: 1px solid transparent;
 }
-.df-pos-stock-ok { background: #e8f8ee; color: #15803d; border-color: #b8e6c9; }
-.df-pos-stock-low { background: #fff7e6; color: #b45309; border-color: #fcd892; }
-.df-pos-stock-out { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.df-pos-stock-ok { background: var(--df-success-soft); color: var(--df-success-hover); border-color: var(--df-success-border); }
+.df-pos-stock-low { background: var(--df-warning-soft); color: var(--df-warning-text); border-color: var(--df-warning-border); }
+.df-pos-stock-out { background: var(--df-danger-soft); color: var(--df-danger-hover); border-color: var(--df-danger-border); }
 
 .df-pos-product-info {
   padding: 8px 9px;
@@ -642,7 +411,7 @@ const DAFTRA_POS_STYLES = `
 .df-pos-product-name {
   font-size: 12.5px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--df-text);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -650,12 +419,12 @@ const DAFTRA_POS_STYLES = `
   min-height: 35px;
 }
 .df-pos-product-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--df-font-mono);
   font-size: 10.5px;
-  color: #94a3b8;
+  color: var(--df-text-faint);
 }
 .df-pos-product-footer {
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--df-border-light);
   padding: 6px 9px;
   background: #fafcfe;
   display: flex;
@@ -663,213 +432,111 @@ const DAFTRA_POS_STYLES = `
   justify-content: space-between;
   gap: 6px;
 }
-.df-pos-price {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #0b74de;
-}
-.df-pos-old-price {
-  font-size: 10.5px;
-  color: #94a3b8;
-  text-decoration: line-through;
-  margin-right: 4px;
-}
+.df-pos-price { font-size: 13.5px; font-weight: 800; color: var(--df-primary); }
+.df-pos-old-price { font-size: 10.5px; color: var(--df-text-faint); text-decoration: line-through; margin-right: 4px; }
+.df-table tbody tr.is-out { background: #f8fafc; opacity: 0.6; }
 
-/* جداول دفترة المضغوطة */
-.df-pos-table-wrap {
-  border: 1px solid #dce3ec;
-  border-radius: 6px;
-  overflow: auto;
-  max-height: 65vh;
-}
-.df-pos-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  text-align: right;
-}
-.df-pos-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #1b2a4a;
-  color: #ffffff;
-  font-weight: 700;
-  padding: 8px 10px;
-  white-space: nowrap;
-}
-.df-pos-table-light thead th {
-  background: #f4f7fb;
-  color: #334155;
-  border-bottom: 1px solid #dce3ec;
-}
-.df-pos-table tbody td {
-  padding: 7px 10px;
-  border-bottom: 1px solid #edf2f7;
-  vertical-align: middle;
-}
-.df-pos-table tbody tr:hover { background: #f0f7ff; }
-.df-pos-table tbody tr.is-out { background: #f8fafc; opacity: 0.6; }
-.df-pos-text-center { text-align: center !important; }
-.df-pos-text-left { text-align: left !important; }
-
-/* عمود السلة والفاتورة */
-.df-pos-cart-panel {
-  position: sticky;
-  top: 12px;
-}
+/* عمود السلة والحساب */
+.df-pos-cart-panel { position: sticky; top: 12px; }
 .df-pos-customer-bar {
   padding: 9px 12px;
   background: #f8fafc;
-  border-bottom: 1px solid #dce3ec;
+  border-bottom: 1px solid var(--df-border);
+}
+.df-pos-clear-cart-btn {
+  background: transparent;
+  border: 0;
+  color: #fca5a5;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .df-pos-cart-scroll {
   max-height: 250px;
   overflow-y: auto;
-  border-bottom: 1px solid #dce3ec;
+  border-bottom: 1px solid var(--df-border);
 }
-.df-pos-qty-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
+.df-pos-qty-box { display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
 .df-pos-qty-btn {
   width: 24px;
   height: 24px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #1e293b;
-  border-radius: 4px;
+  border: 1px solid var(--df-border-strong);
+  background: var(--df-bg-surface);
+  color: var(--df-text);
+  border-radius: var(--df-radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   padding: 0;
 }
-.df-pos-qty-btn:hover { background: #eaf4ff; border-color: #0b74de; color: #0b74de; }
+.df-pos-qty-btn:hover { background: var(--df-primary-soft); border-color: var(--df-primary); color: var(--df-primary); }
 .df-pos-qty-input {
   width: 44px;
   height: 24px;
   text-align: center;
-  border: 1px solid #dce3ec;
-  border-radius: 4px;
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-sm);
   font-weight: 800;
   font-size: 12px;
   font-family: inherit;
-  color: #1e293b;
+  color: var(--df-text);
   padding: 0 2px;
   outline: none;
 }
-.df-pos-qty-input:focus { border-color: #0b74de; }
+.df-pos-qty-input:focus { border-color: var(--df-primary); }
 .df-pos-icon-del {
   background: transparent;
   border: 0;
-  color: #94a3b8;
+  color: var(--df-text-faint);
   cursor: pointer;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: var(--df-radius-sm);
   display: inline-flex;
 }
-.df-pos-icon-del:hover { color: #dc2626; background: #fef2f2; }
+.df-pos-icon-del:hover { color: var(--df-danger); background: var(--df-danger-soft); }
 
-/* قسم الحساب والدفع */
 .df-pos-checkout-body {
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.df-pos-two-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.df-pos-quick-cash {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
+.df-pos-two-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.df-pos-quick-cash { display: flex; flex-wrap: wrap; gap: 5px; }
 .df-pos-chip {
-  border: 1px solid #dce3ec;
+  border: 1px solid var(--df-border);
   background: #f8fafc;
   color: #334155;
-  border-radius: 4px;
+  border-radius: var(--df-radius-sm);
   padding: 3px 8px;
   font-size: 11px;
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
 }
-.df-pos-chip:hover { background: #eaf4ff; border-color: #0b74de; color: #0b74de; }
+.df-pos-chip:hover { background: var(--df-primary-soft); border-color: var(--df-primary); color: var(--df-primary); }
 
-/* شبكة طرق الدفع: صفّان × 3 أزرار متوازنة */
-.df-pos-pay-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-.df-pos-pay-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 6px;
-  border-radius: 6px;
-  border: 1px solid #dce3ec;
-  background: #ffffff;
-  color: #334155;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.df-pos-pay-btn:hover { background: #f8fafc; border-color: #cbd5e1; }
-.df-pos-pay-btn.active {
-  background: #0b74de;
-  border-color: #0b74de;
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(11, 116, 222, 0.25);
-}
-.df-pos-pay-btn.is-credit.active {
-  background: #dc2626;
-  border-color: #dc2626;
-  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
-}
-.df-pos-pay-btn.is-partial.active {
-  background: #d97706;
-  border-color: #d97706;
-  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
-}
-
-/* صندوق تفاصيل السداد الجزئي / الأجل */
 .df-pos-subbox {
-  border-radius: 6px;
+  border-radius: var(--df-radius-md);
   padding: 9px 11px;
   display: flex;
   flex-direction: column;
   gap: 7px;
-  border: 1px solid #dce3ec;
+  border: 1px solid var(--df-border);
   background: #f8fafc;
 }
-.df-pos-subbox.is-partial {
-  background: #fffbeb;
-  border-color: #fcd892;
-}
-.df-pos-subbox.is-credit {
-  background: #fef2f2;
-  border-color: #fecaca;
-}
-.df-pos-submethods {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-}
+.df-pos-subbox.is-partial { background: #fffbeb; border-color: var(--df-warning-border); }
+.df-pos-subbox.is-credit { background: var(--df-danger-soft); border-color: var(--df-danger-border); }
+.df-pos-submethods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .df-pos-submethod-btn {
   border: 1px solid #e2c991;
-  background: #ffffff;
-  color: #475569;
+  background: var(--df-bg-surface);
+  color: var(--df-text-secondary);
   border-radius: 5px;
   padding: 5px 4px;
   font-family: inherit;
@@ -881,125 +548,40 @@ const DAFTRA_POS_STYLES = `
   justify-content: center;
   gap: 3px;
 }
-.df-pos-submethod-btn.active {
-  background: #1b2a4a;
-  border-color: #1b2a4a;
-  color: #ffffff;
-}
+.df-pos-submethod-btn.active { background: var(--df-navy); border-color: var(--df-navy); color: #ffffff; }
 
 .df-pos-totals-box {
-  background: #f4f7fb;
-  border: 1px solid #dce3ec;
-  border-radius: 6px;
+  background: var(--df-bg-subtle);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: 12px;
 }
-.df-pos-total-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: #475569;
-}
+.df-pos-total-row { display: flex; align-items: center; justify-content: space-between; color: var(--df-text-secondary); }
 .df-pos-net-row {
-  border-top: 1px solid #dce3ec;
+  border-top: 1px solid var(--df-border);
   padding-top: 7px;
   margin-top: 2px;
   font-size: 17px;
   font-weight: 800;
-  color: #1b2a4a;
+  color: var(--df-navy);
 }
-.df-pos-net-val { color: #0b74de; }
-.df-pos-change-row {
-  border-top: 1px dashed #cbd5e1;
-  padding-top: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #15803d;
-}
-.df-pos-due-row {
-  border-top: 1px dashed #fca5a5;
-  padding-top: 6px;
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #dc2626;
-}
+.df-pos-net-val { color: var(--df-primary); }
+.df-pos-change-row { border-top: 1px dashed var(--df-border-strong); padding-top: 6px; font-size: 13px; font-weight: 800; color: var(--df-success-hover); }
+.df-pos-due-row { border-top: 1px dashed #fca5a5; padding-top: 6px; font-size: 13.5px; font-weight: 800; color: var(--df-danger); }
 
-/* أزرار التنفيذ الثلاثة: تعليق + حفظ + طباعة */
-.df-pos-submit-grid {
-  display: grid;
-  grid-template-columns: 0.9fr 1.15fr 1.15fr;
-  gap: 7px;
-}
-.df-pos-action-lg {
-  font-size: 13.5px;
-  padding: 10px 10px;
-}
-.df-pos-shortcut-hint {
-  font-size: 10.5px;
-  color: #64748b;
-  text-align: center;
-  margin-top: -2px;
-}
+.df-pos-submit-grid { display: grid; grid-template-columns: 0.9fr 1.15fr 1.15fr; gap: 7px; }
+.df-pos-action-lg { font-size: 13.5px; padding: 10px; }
+.df-pos-shortcut-hint { font-size: 10.5px; color: var(--df-text-muted); text-align: center; margin-top: -2px; }
 
-/* حالات التحميل والفراغ */
-.df-pos-empty {
-  padding: 34px 16px;
-  text-align: center;
-  color: #94a3b8;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-.df-pos-spin {
-  animation: dfPosSpin 0.9s linear infinite;
-}
-@keyframes dfPosSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* النوافذ المنبثقة (Modals) */
-.df-pos-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1050;
-  background: rgba(15, 23, 42, 0.58);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-.df-pos-modal {
-  background: #ffffff;
-  border: 1px solid #dce3ec;
-  border-radius: 8px;
-  width: 100%;
-  max-width: 440px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
-}
-.df-pos-modal-lg { max-width: 840px; }
-.df-pos-modal-body { padding: 16px; overflow-y: auto; flex: 1; }
-.df-pos-modal-close {
-  background: transparent;
-  border: 0;
-  color: #cbd5e1;
-  cursor: pointer;
-  display: inline-flex;
-  padding: 3px;
-}
-.df-pos-modal-close:hover { color: #ffffff; }
+/* عناصر النوافذ المنبثقة الخاصة بالكاشير */
 .df-pos-info-box {
   background: #f8fafc;
-  border: 1px solid #dce3ec;
-  border-radius: 6px;
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
   padding: 10px 12px;
   font-size: 12px;
   display: flex;
@@ -1012,59 +594,1135 @@ const DAFTRA_POS_STYLES = `
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid #dce3ec;
-  border-radius: 6px;
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
   background: #f8fafc;
 }
-.df-pos-summary-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
+.df-pos-summary-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.df-pos-summary-table td { padding: 8px 11px; border-bottom: 1px solid var(--df-border-light); }
+.df-pos-summary-table td:first-child { background: #f8fafc; color: var(--df-text-secondary); font-weight: 600; }
+.df-pos-summary-table td:last-child { text-align: left; font-weight: 700; }
+.df-pos-summary-total td { background: var(--df-navy) !important; color: #ffffff !important; font-weight: 800; }
+
+/* التجاوب مع الشاشات المتوسطة والصغيرة */
+@media (max-width: 1160px) {
+  .df-pos-command-bar { grid-template-columns: 1fr 1fr; }
+  .df-pos-cmd-kpis {
+    grid-column: 1 / -1;
+    padding-right: 0;
+    border-right: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--df-border-light);
+    justify-content: flex-end;
+  }
 }
-.df-pos-summary-table td {
-  padding: 8px 11px;
-  border-bottom: 1px solid #edf2f7;
+@media (max-width: 1040px) {
+  .df-pos-grid { grid-template-columns: 1fr; }
 }
-.df-pos-summary-table td:first-child {
-  background: #f8fafc;
-  color: #475569;
-  font-weight: 600;
-}
-.df-pos-summary-table td:last-child {
-  text-align: left;
-  font-weight: 700;
-}
-.df-pos-summary-total td {
-  background: #1b2a4a !important;
-  color: #ffffff !important;
-  font-weight: 800;
+@media (max-width: 720px) {
+  .df-pos-command-bar { grid-template-columns: 1fr; }
+  .df-pos-cmd-pay {
+    padding-right: 0;
+    border-right: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--df-border-light);
+  }
+  .df-pos-cmd-kpis { justify-content: stretch; }
+  .df-pos-kpi-count, .df-pos-kpi-total { flex: 1; min-width: 0; }
 }
 `;
 
-const PosPage = () => {
-  // --- حالة الوردية والتهيئة ---
+/* --------------------------------------------------------------------------
+   3. مكوّنات فرعية صغيرة وواضحة لكل جزء من الشاشة
+   -------------------------------------------------------------------------- */
+function OpenShiftCard({ openingCashInput, onChange, onSubmit, loading, currency }) {
+  return (
+    <div className="df-panel df-pos-center-card">
+      <div className="df-panel-header">
+        <h2 className="df-panel-title">
+          <KeyRound size={17} color="#38bdf8" />
+          فتح جلسة / وردية بيع جديدة
+        </h2>
+      </div>
+
+      <form onSubmit={onSubmit} className="df-pos-center-body">
+        <div className="df-alert df-alert-info" style={{ margin: 0, alignItems: 'flex-start' }}>
+          <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span style={{ fontWeight: 600 }}>
+            أدخل عهدة الدرج الافتتاحية (الفكة) لبدء الوردية. لن يسمح النظام بفتح وردية أخرى قبل
+            إغلاق هذه الوردية وجردها.
+          </span>
+        </div>
+
+        <div>
+          <label className="df-label">الرصيد النقدي الافتتاحي بالدرج ({currency})</label>
+          <input
+            type="number"
+            step="any"
+            min="0"
+            required
+            value={openingCashInput}
+            onChange={(e) => onChange(e.target.value)}
+            className="df-input df-num"
+            style={{ fontSize: 16, padding: '10px 12px', fontWeight: 800 }}
+          />
+        </div>
+
+        <button type="submit" disabled={loading} className="df-btn df-btn-success df-btn-block">
+          {loading ? (
+            <>
+              <RefreshCw size={16} className="df-spin" /> جاري فتح الوردية...
+            </>
+          ) : (
+            <>
+              <Check size={16} /> فتح الوردية وبدء البيع
+            </>
+          )}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function PosCommandBar({
+  searchInputRef,
+  searchTerm,
+  onSearchChange,
+  onSearchSubmit,
+  onRefreshProducts,
+  loadingProducts,
+  paymentMode,
+  onSelectPaymentMode,
+  uniqueItemsCount,
+  totalCartUnits,
+  finalTotal,
+  discountValue,
+  isCreditMode,
+  isPartialMode,
+  partialRemaining,
+  currency,
+}) {
+  return (
+    <section className="df-pos-command-bar">
+      {/* 1. إدخال الأصناف / الباركود */}
+      <div className="df-pos-cmd-search">
+        <label className="df-label" style={{ marginBottom: 0 }}>
+          إدخال صنف / باركود (F2)
+        </label>
+        <form onSubmit={onSearchSubmit} className="df-pos-search-form">
+          <div className="df-input-wrap">
+            <span className="df-input-icon">
+              <Search size={16} />
+            </span>
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchTerm}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="امسح الباركود أو ابحث باسم الصنف..."
+              className="df-input df-input-with-icon"
+            />
+          </div>
+          <button type="submit" className="df-btn df-btn-primary">
+            <Plus size={15} /> إضافة
+          </button>
+          <button type="button" onClick={onRefreshProducts} title="تحديث المخزون" className="df-btn">
+            <RefreshCw size={15} className={loadingProducts ? 'df-spin' : ''} />
+          </button>
+        </form>
+      </div>
+
+      {/* 2. طرق الدفع الستة */}
+      <div className="df-pos-cmd-pay">
+        <label className="df-label" style={{ marginBottom: 0 }}>
+          طريقة الدفع
+        </label>
+        <div className="df-pos-pay-grid">
+          {PAYMENT_MODES.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelectPaymentMode(id)}
+              className={`df-pos-pay-btn ${
+                id === 'credit' ? 'is-credit' : id === 'partial' ? 'is-partial' : ''
+              } ${paymentMode === id ? 'active' : ''}`}
+            >
+              <Icon size={14} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. عدد الأصناف وإجمالي الفاتورة */}
+      <div className="df-pos-cmd-kpis">
+        <div className="df-pos-kpi-count df-num">
+          <span className="df-pos-kpi-count-label">عدد الأصناف</span>
+          <span className="df-pos-kpi-count-val">{uniqueItemsCount}</span>
+          <span className="df-pos-kpi-count-sub">الكميات: {formatQty(totalCartUnits)}</span>
+        </div>
+
+        <div
+          className={`df-pos-kpi-total df-num ${
+            isCreditMode ? 'is-credit' : isPartialMode ? 'is-partial' : ''
+          }`}
+        >
+          <span className="df-pos-kpi-total-label">إجمالي الفاتورة</span>
+          <span className="df-pos-kpi-total-val">
+            {formatMoney(finalTotal)}
+            <span className="df-pos-kpi-total-unit">{currency}</span>
+          </span>
+          {isCreditMode ? (
+            <span className="df-pos-kpi-total-sub is-danger">آجل بالكامل</span>
+          ) : isPartialMode ? (
+            <span className="df-pos-kpi-total-sub">
+              المتبقي: {formatMoney(partialRemaining, currency)}
+            </span>
+          ) : discountValue > 0 ? (
+            <span className="df-pos-kpi-total-sub">
+              بعد خصم {formatMoney(discountValue, currency)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ProductCatalogPanel({
+  totalProducts,
+  inStockCount,
+  lowStockCount,
+  filteredProducts,
+  stockFilter,
+  onStockFilterChange,
+  viewMode,
+  onViewModeChange,
+  loading,
+  onAddToCart,
+  currency,
+}) {
+  const filterTabs = [
+    { id: 'all', label: `الكل (${totalProducts})` },
+    { id: 'in_stock', label: `متوفر (${inStockCount})` },
+    { id: 'low', label: `منخفض المخزون (${lowStockCount})` },
+  ];
+
+  const renderBody = () => {
+    if (loading && totalProducts === 0) {
+      return (
+        <div className="df-empty">
+          <RefreshCw size={22} className="df-spin" />
+          <span>جاري تحميل الأصناف...</span>
+        </div>
+      );
+    }
+
+    if (filteredProducts.length === 0) {
+      return (
+        <div className="df-empty">
+          <Package size={34} />
+          <strong>لا توجد أصناف مطابقة للبحث</strong>
+        </div>
+      );
+    }
+
+    if (viewMode === 'grid') {
+      return (
+        <div className="df-pos-products-grid">
+          {filteredProducts.map((product) => {
+            const price = getProductPrice(product);
+            const stock = getProductStock(product);
+            const hasDiscount =
+              product.discount_price !== null &&
+              Number(product.discount_price) > 0 &&
+              Number(product.discount_price) < Number(product.sale_price);
+            const stockCls =
+              stock <= 0 ? 'df-pos-stock-out' : stock <= 5 ? 'df-pos-stock-low' : 'df-pos-stock-ok';
+            const imageUrl = resolveAssetUrl(product.image_url);
+
+            return (
+              <button
+                key={product.id}
+                type="button"
+                onClick={() => onAddToCart(product)}
+                disabled={stock <= 0}
+                className="df-pos-product-card"
+              >
+                <div className="df-pos-product-thumb">
+                  {imageUrl ? (
+                    <img
+                      src={imageUrl}
+                      alt={product.name}
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  ) : (
+                    <Package size={28} />
+                  )}
+                  <span className={`df-pos-stock-corner df-num ${stockCls}`}>
+                    {stock <= 0 ? 'نفد' : `متاح ${formatQty(stock)}`}
+                  </span>
+                </div>
+
+                <div className="df-pos-product-info">
+                  <div className="df-pos-product-name">{product.name}</div>
+                  {product.barcode && <div className="df-pos-product-code">{product.barcode}</div>}
+                </div>
+
+                <div className="df-pos-product-footer">
+                  <div className="df-num">
+                    <span className="df-pos-price">{formatMoney(price, currency)}</span>
+                    {hasDiscount && (
+                      <span className="df-pos-old-price">{formatMoney(product.sale_price)}</span>
+                    )}
+                  </div>
+                  <Plus size={14} color="#0b74de" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div className="df-table-wrap" style={{ maxHeight: '65vh' }}>
+        <table className="df-table">
+          <thead>
+            <tr>
+              <th>الصنف</th>
+              <th className="df-text-center">الباركود</th>
+              <th className="df-text-center">السعر</th>
+              <th className="df-text-center">الرصيد</th>
+              <th className="df-text-center">إجراء</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredProducts.map((product) => {
+              const price = getProductPrice(product);
+              const stock = getProductStock(product);
+              const stockBadge =
+                stock <= 0 ? 'df-badge-danger' : stock <= 5 ? 'df-badge-warning' : 'df-badge-success';
+
+              return (
+                <tr key={product.id} className={stock <= 0 ? 'is-out' : ''}>
+                  <td>
+                    <strong>{product.name}</strong>
+                  </td>
+                  <td className="df-text-center df-mono" style={{ color: '#64748b' }}>
+                    {product.barcode || '-'}
+                  </td>
+                  <td className="df-text-center df-num">
+                    <strong style={{ color: '#0b74de' }}>{formatMoney(price, currency)}</strong>
+                  </td>
+                  <td className="df-text-center df-num">
+                    <span className={`df-badge ${stockBadge}`}>{formatQty(stock)}</span>
+                  </td>
+                  <td className="df-text-center">
+                    <button
+                      type="button"
+                      disabled={stock <= 0}
+                      onClick={() => onAddToCart(product)}
+                      className="df-btn df-btn-primary df-btn-sm"
+                    >
+                      <Plus size={12} /> إضافة
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  return (
+    <section className="df-panel">
+      <div className="df-pos-catalog-bar">
+        <div className="df-pos-filter-tabs">
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onStockFilterChange(tab.id)}
+              className={`df-pos-tab ${stockFilter === tab.id ? 'active' : ''}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="df-pos-view-switch">
+          <button
+            type="button"
+            onClick={() => onViewModeChange('grid')}
+            title="عرض بطاقات"
+            className={`df-pos-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+          >
+            <LayoutGrid size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onViewModeChange('table')}
+            title="عرض جدول"
+            className={`df-pos-view-btn ${viewMode === 'table' ? 'active' : ''}`}
+          >
+            <List size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="df-panel-body">{renderBody()}</div>
+    </section>
+  );
+}
+
+function CartPanel({
+  cart,
+  uniqueItemsCount,
+  totalCartUnits,
+  customerInputRef,
+  customerName,
+  onCustomerChange,
+  needsNamedCustomer,
+  onClearCart,
+  onUpdateQty,
+  onSetDirectQty,
+  onRemoveItem,
+  discount,
+  onDiscountChange,
+  discountValue,
+  paidAmount,
+  onPaidAmountChange,
+  isCashMode,
+  isCreditMode,
+  isPartialMode,
+  partialMethod,
+  onPartialMethodChange,
+  partialPaidNumeric,
+  partialRemaining,
+  hasPaidInput,
+  changeDue,
+  subtotal,
+  finalTotal,
+  savingAction,
+  onHold,
+  onSave,
+  currency,
+}) {
+  const paidLabel = isPartialMode
+    ? `المسدد الآن (${currency})`
+    : isCreditMode
+    ? 'المدفوع (آجل)'
+    : 'المدفوع نقداً';
+
+  const paidPlaceholder = isCreditMode
+    ? '0.00 (كامل الفاتورة آجل)'
+    : isPartialMode
+    ? 'أدخل الجزء المسدد...'
+    : isCashMode
+    ? formatMoney(finalTotal)
+    : 'مطابق للصافي';
+
+  return (
+    <aside className="df-panel df-pos-cart-panel">
+      <div className="df-panel-header">
+        <h2 className="df-panel-title">
+          <ShoppingCart size={16} color="#38bdf8" />
+          فاتورة البيع الحالية
+          <span
+            className="df-badge df-badge-info df-num"
+            style={{ background: '#0b74de', color: '#fff', borderColor: '#0b74de' }}
+          >
+            {uniqueItemsCount} صنف • {formatQty(totalCartUnits)} وحدة
+          </span>
+        </h2>
+        {cart.length > 0 && (
+          <button type="button" onClick={onClearCart} className="df-pos-clear-cart-btn">
+            <Trash2 size={13} /> إفراغ السلة
+          </button>
+        )}
+      </div>
+
+      {/* بيانات العميل */}
+      <div className="df-pos-customer-bar">
+        <div className="df-input-wrap">
+          <span className="df-input-icon">
+            <User size={15} />
+          </span>
+          <input
+            ref={customerInputRef}
+            type="text"
+            value={customerName}
+            onChange={(e) => onCustomerChange(e.target.value)}
+            placeholder="اسم العميل (افتراضي: عميل نقدي)"
+            className={`df-input df-input-with-icon ${
+              needsNamedCustomer ? 'df-pos-input-required' : ''
+            }`}
+          />
+        </div>
+        {needsNamedCustomer && (
+          <div className="df-hint is-warning" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <ShieldAlert size={13} />
+            مطلوب إدخال اسم العميل لتسجيل المبلغ الآجل على حسابه
+          </div>
+        )}
+      </div>
+
+      {/* جدول بنود السلة */}
+      <div className="df-pos-cart-scroll">
+        {cart.length === 0 ? (
+          <div className="df-empty">
+            <Receipt size={32} />
+            <span>السلة فارغة — امسح الباركود أو اضغط على صنف لإضافته</span>
+          </div>
+        ) : (
+          <table className="df-table df-table-light">
+            <thead>
+              <tr>
+                <th>الصنف</th>
+                <th className="df-text-center">الكمية</th>
+                <th className="df-text-left">الإجمالي</th>
+                <th style={{ width: 32 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {cart.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <div style={{ fontWeight: 700, color: '#1e293b' }}>{item.name}</div>
+                    <div className="df-num" style={{ fontSize: 11, color: '#64748b' }}>
+                      {formatMoney(item.price, currency)}
+                    </div>
+                  </td>
+                  <td className="df-text-center">
+                    <div className="df-pos-qty-box">
+                      <button type="button" className="df-pos-qty-btn" onClick={() => onUpdateQty(item.id, -1)}>
+                        <Minus size={12} />
+                      </button>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        max={item.stock}
+                        className="df-pos-qty-input df-num"
+                        value={item.quantity}
+                        onChange={(e) => onSetDirectQty(item.id, e.target.value)}
+                      />
+                      <button type="button" className="df-pos-qty-btn" onClick={() => onUpdateQty(item.id, 1)}>
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                  </td>
+                  <td className="df-text-left df-num" style={{ fontWeight: 800, color: '#0b74de' }}>
+                    {formatMoney(item.price * item.quantity)}
+                  </td>
+                  <td className="df-text-center">
+                    <button
+                      type="button"
+                      className="df-pos-icon-del"
+                      onClick={() => onRemoveItem(item.id)}
+                      title="حذف"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* الحساب والدفع */}
+      <div className="df-pos-checkout-body">
+        <div className="df-pos-two-cols">
+          <div>
+            <label className="df-label">الخصم ({currency})</label>
+            <input
+              type="number"
+              step="any"
+              min="0"
+              value={discount}
+              onChange={(e) => onDiscountChange(e.target.value)}
+              placeholder="0.00"
+              className="df-input df-num"
+            />
+          </div>
+          <div>
+            <label className="df-label">{paidLabel}</label>
+            <input
+              type="number"
+              step="any"
+              min="0"
+              disabled={!isCashMode && !isPartialMode}
+              value={isCashMode || isPartialMode ? paidAmount : ''}
+              onChange={(e) => onPaidAmountChange(e.target.value)}
+              placeholder={paidPlaceholder}
+              className="df-input df-num"
+            />
+          </div>
+        </div>
+
+        {/* اختصارات سريعة للنقدي */}
+        {isCashMode && finalTotal > 0 && (
+          <div className="df-pos-quick-cash">
+            <button type="button" className="df-pos-chip" onClick={() => onPaidAmountChange(String(finalTotal))}>
+              مطابق
+            </button>
+            {[50, 100, 200, 500].map((val) => (
+              <button
+                key={val}
+                type="button"
+                className="df-pos-chip df-num"
+                onClick={() => onPaidAmountChange(String(val))}
+              >
+                {val} {currency}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* تفاصيل السداد الجزئي (سداد) */}
+        {isPartialMode && (
+          <div className="df-pos-subbox is-partial">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: '#92400e' }}>
+                سداد جزء من الفاتورة والباقي آجل
+              </span>
+              {finalTotal > 0 && (
+                <div className="df-pos-quick-cash">
+                  {[25, 50, 75].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      className="df-pos-chip df-num"
+                      onClick={() => onPaidAmountChange(String(Number(((finalTotal * pct) / 100).toFixed(2))))}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="df-label" style={{ color: '#92400e' }}>
+                طريقة استلام الجزء المسدد
+              </label>
+              <div className="df-pos-submethods">
+                {SETTLEMENT_METHODS.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onPartialMethodChange(id)}
+                    className={`df-pos-submethod-btn ${partialMethod === id ? 'active' : ''}`}
+                  >
+                    <Icon size={12} /> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* تنبيه الأجل الكامل */}
+        {isCreditMode && (
+          <div className="df-pos-subbox is-credit">
+            <span style={{ fontSize: 11.5, fontWeight: 800, color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Clock size={14} /> فاتورة آجلة بالكامل — لن يُضاف أي مبلغ للدرج الآن
+            </span>
+          </div>
+        )}
+
+        {/* صندوق الإجماليات */}
+        <div className="df-pos-totals-box df-num">
+          <div className="df-pos-total-row">
+            <span>عدد الأصناف / إجمالي الكميات</span>
+            <strong>
+              {uniqueItemsCount} صنف ({formatQty(totalCartUnits)} وحدة)
+            </strong>
+          </div>
+          <div className="df-pos-total-row">
+            <span>الإجمالي الفرعي</span>
+            <strong>{formatMoney(subtotal, currency)}</strong>
+          </div>
+          {discountValue > 0 && (
+            <div className="df-pos-total-row" style={{ color: '#b45309' }}>
+              <span>الخصم</span>
+              <strong>- {formatMoney(discountValue, currency)}</strong>
+            </div>
+          )}
+          <div className="df-pos-total-row df-pos-net-row">
+            <span>الصافي المطلوب</span>
+            <span className="df-pos-net-val">{formatMoney(finalTotal, currency)}</span>
+          </div>
+          {isPartialMode && (
+            <>
+              <div className="df-pos-total-row" style={{ color: '#15803d', fontWeight: 700 }}>
+                <span>المسدد الآن ({PAYMENT_LABELS[partialMethod]})</span>
+                <span>{formatMoney(Number.isFinite(partialPaidNumeric) ? partialPaidNumeric : 0, currency)}</span>
+              </div>
+              <div className="df-pos-total-row df-pos-due-row">
+                <span>المتبقي (آجل على العميل)</span>
+                <span>{formatMoney(partialRemaining, currency)}</span>
+              </div>
+            </>
+          )}
+          {isCreditMode && (
+            <div className="df-pos-total-row df-pos-due-row">
+              <span>المتبقي (آجل على العميل)</span>
+              <span>{formatMoney(finalTotal, currency)}</span>
+            </div>
+          )}
+          {hasPaidInput && Number(paidAmount) >= finalTotal && (
+            <div className="df-pos-total-row df-pos-change-row">
+              <span>الباقي للعميل</span>
+              <span>{formatMoney(changeDue, currency)}</span>
+            </div>
+          )}
+        </div>
+
+        {/* أزرار التنفيذ: تعليق + حفظ + طباعة مباشرة */}
+        <div className="df-pos-submit-grid">
+          <button type="button" onClick={onHold} disabled={Boolean(savingAction)} className="df-btn df-btn-warning">
+            <Pause size={15} /> تعليق
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave(false)}
+            disabled={Boolean(savingAction) || cart.length === 0}
+            className="df-btn df-btn-success df-pos-action-lg"
+            title="حفظ الفاتورة وإغلاقها (F9)"
+          >
+            {savingAction === 'save' ? (
+              <>
+                <RefreshCw size={15} className="df-spin" /> جاري الحفظ...
+              </>
+            ) : (
+              <>
+                <Save size={15} /> حفظ
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave(true)}
+            disabled={Boolean(savingAction) || cart.length === 0}
+            className="df-btn df-btn-primary df-pos-action-lg"
+            title="حفظ الفاتورة وإرسالها مباشرة إلى الطابعة الافتراضية (F10)"
+          >
+            {savingAction === 'print' ? (
+              <>
+                <RefreshCw size={15} className="df-spin" /> جاري الطباعة...
+              </>
+            ) : (
+              <>
+                <Printer size={15} /> طباعة
+              </>
+            )}
+          </button>
+        </div>
+        <div className="df-pos-shortcut-hint">
+          اختصارات: F2 البحث • F8 تعليق • F9 حفظ وإغلاق • F10 حفظ وطباعة مباشرة
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function CloseShiftModal({
+  shift,
+  isForced,
+  heldCount,
+  cartCount,
+  actualCash,
+  onActualCashChange,
+  notes,
+  onNotesChange,
+  closing,
+  onSubmit,
+  onResume,
+  onCancel,
+  currency,
+}) {
+  return (
+    <div
+      className="df-overlay"
+      onClick={(e) => {
+        if (!isForced && e.target === e.currentTarget) onCancel();
+      }}
+    >
+      <div className="df-modal" role="dialog" aria-modal="true">
+        <div className="df-panel-header">
+          <h3 className="df-panel-title">
+            <Lock size={16} color={isForced ? '#fbbf24' : '#f87171'} />
+            {isForced ? 'توجد وردية مفتوحة بالفعل' : 'إغلاق الوردية وجرد الدرج'}
+          </h3>
+          {!isForced && (
+            <button type="button" className="df-modal-close" onClick={onCancel}>
+              <X size={17} />
+            </button>
+          )}
+        </div>
+
+        <div className="df-modal-body">
+          <div className="df-pos-info-box">
+            <div className="df-pos-total-row">
+              <span>رقم الوردية:</span>
+              <strong>#{shift.id}</strong>
+            </div>
+            <div className="df-pos-total-row">
+              <span>الرصيد الافتتاحي:</span>
+              <strong className="df-num" style={{ color: '#0b74de' }}>
+                {formatMoney(shift.opening_cash, currency)}
+              </strong>
+            </div>
+            <div className="df-pos-total-row">
+              <span>تاريخ الفتح:</span>
+              <span>{formatDateTime(shift.opened_at)}</span>
+            </div>
+          </div>
+
+          {heldCount > 0 && (
+            <div className="df-alert df-alert-warning" style={{ margin: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <ShieldAlert size={15} /> لديك {heldCount} فواتير معلقة لم تُستكمل بعد.
+              </span>
+            </div>
+          )}
+
+          {cartCount > 0 && !isForced && (
+            <div className="df-alert df-alert-warning" style={{ margin: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <ShieldAlert size={15} /> توجد أصناف في السلة؛ يُفضل حفظها أو تعليقها قبل الإغلاق.
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <label className="df-label">النقدية الفعلية في الدرج ({currency})</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                required
+                value={actualCash}
+                onChange={(e) => onActualCashChange(e.target.value)}
+                placeholder="أدخل المبلغ الفعلي بعد عد الدرج..."
+                className="df-input df-num"
+                style={{ fontSize: 15, fontWeight: 800 }}
+              />
+            </div>
+
+            <div>
+              <label className="df-label">ملاحظات الإغلاق (اختياري)</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => onNotesChange(e.target.value)}
+                placeholder="سبب العجز أو الزيادة إن وجد..."
+                className="df-input"
+              />
+            </div>
+
+            <button type="submit" disabled={closing} className="df-btn df-btn-danger df-btn-block">
+              {closing ? 'جاري الإغلاق والحساب...' : 'إغلاق الوردية وجرد الدرج'}
+            </button>
+
+            {isForced ? (
+              <button type="button" onClick={onResume} className="df-btn df-btn-success df-btn-block">
+                استكمال العمل على الوردية المفتوحة
+              </button>
+            ) : (
+              <button type="button" onClick={onCancel} className="df-btn df-btn-block">
+                إلغاء والعودة للكاشير
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CloseShiftSummaryModal({ summary, onClose, currency }) {
+  const diffColor =
+    Number(summary.difference) < 0
+      ? '#dc2626'
+      : Number(summary.difference) > 0
+      ? '#0b74de'
+      : '#16a34a';
+
+  return (
+    <div className="df-overlay">
+      <div className="df-modal" role="dialog" aria-modal="true">
+        <div className="df-panel-header">
+          <h3 className="df-panel-title">
+            <FileText size={16} color="#38bdf8" />
+            ملخص إغلاق الوردية
+          </h3>
+        </div>
+        <div className="df-modal-body">
+          <div style={{ border: '1px solid #dce3ec', borderRadius: 6, overflow: 'hidden' }}>
+            <table className="df-pos-summary-table df-num">
+              <tbody>
+                <tr>
+                  <td>الرصيد الافتتاحي</td>
+                  <td>{formatMoney(summary.opening_cash, currency)}</td>
+                </tr>
+                <tr>
+                  <td>مبيعات نقدية (محصَّلة)</td>
+                  <td style={{ color: '#15803d' }}>{formatMoney(summary.cash_sales, currency)}</td>
+                </tr>
+                <tr>
+                  <td style={{ color: '#b91c1c' }}>مرتجعات نقدية</td>
+                  <td style={{ color: '#b91c1c' }}>- {formatMoney(summary.cash_returns, currency)}</td>
+                </tr>
+                <tr>
+                  <td><strong>النقدية المتوقعة بالدرج</strong></td>
+                  <td><strong>{formatMoney(summary.expected_cash, currency)}</strong></td>
+                </tr>
+                <tr>
+                  <td><strong>النقدية الفعلية المدخلة</strong></td>
+                  <td style={{ color: '#0b74de' }}><strong>{formatMoney(summary.actual_cash, currency)}</strong></td>
+                </tr>
+                <tr>
+                  <td><strong>الفرق (عجز / زيادة)</strong></td>
+                  <td style={{ fontSize: 14, color: diffColor }}>
+                    {formatMoney(summary.difference, currency)}
+                  </td>
+                </tr>
+                <tr>
+                  <td>فيزا (محصَّل)</td>
+                  <td>{formatMoney(summary.visa_sales, currency)}</td>
+                </tr>
+                <tr>
+                  <td>إنستاباي (محصَّل)</td>
+                  <td>{formatMoney(summary.instapay_sales, currency)}</td>
+                </tr>
+                <tr>
+                  <td>محفظة إلكترونية (محصَّل)</td>
+                  <td>{formatMoney(summary.wallet_sales, currency)}</td>
+                </tr>
+                <tr>
+                  <td style={{ color: '#b45309' }}>آجل / متبقي على العملاء</td>
+                  <td style={{ color: '#b45309' }}>{formatMoney(summary.credit_sales, currency)}</td>
+                </tr>
+                <tr className="df-pos-summary-total">
+                  <td>إجمالي المبيعات ({summary.invoice_count ?? 0} فاتورة)</td>
+                  <td>{formatMoney(summary.total_sales, currency)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <button type="button" onClick={onClose} className="df-btn df-btn-primary df-btn-block">
+            إغلاق التقرير وبدء وردية جديدة
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HeldInvoicesModal({ heldInvoices, onRestore, onDelete, onClose, currency }) {
+  return (
+    <div
+      className="df-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="df-modal" role="dialog" aria-modal="true">
+        <div className="df-panel-header">
+          <h3 className="df-panel-title">
+            <Pause size={16} color="#fbbf24" />
+            الفواتير المعلقة ({heldInvoices.length})
+          </h3>
+          <button type="button" className="df-modal-close" onClick={onClose}>
+            <X size={17} />
+          </button>
+        </div>
+        <div className="df-modal-body" style={{ gap: 8 }}>
+          {heldInvoices.length === 0 ? (
+            <div className="df-empty">لا توجد فواتير معلقة حالياً.</div>
+          ) : (
+            heldInvoices.map((inv) => (
+              <div key={inv.id} className="df-pos-held-item">
+                <div>
+                  <div className="df-num" style={{ fontWeight: 800, color: '#0b74de' }}>
+                    {formatMoney(inv.total, currency)}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>
+                    {inv.customerName} | {inv.time} ({inv.items.length} أصناف)
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => onRestore(inv)}
+                    className="df-btn df-btn-success df-btn-sm"
+                  >
+                    استرجاع
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(inv.id)}
+                    className="df-btn df-btn-soft-danger df-btn-sm"
+                  >
+                    حذف
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RecentInvoicesModal({ activeShift, invoices, loading, onClose, onReprint, onOpenReturn, currency }) {
+  return (
+    <div
+      className="df-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="df-modal df-modal-lg" role="dialog" aria-modal="true">
+        <div className="df-panel-header">
+          <h3 className="df-panel-title">
+            <FileText size={16} color="#38bdf8" />
+            {activeShift ? `فواتير الوردية الحالية #${activeShift.id}` : 'أحدث الفواتير'}
+          </h3>
+          <button type="button" className="df-modal-close" onClick={onClose}>
+            <X size={17} />
+          </button>
+        </div>
+        <div className="df-modal-body">
+          {loading ? (
+            <div className="df-empty">
+              <RefreshCw size={20} className="df-spin" />
+              <span>جاري تحميل الفواتير...</span>
+            </div>
+          ) : invoices.length === 0 ? (
+            <div className="df-empty">لا توجد فواتير مسجلة بعد.</div>
+          ) : (
+            <div className="df-table-wrap">
+              <table className="df-table df-table-light">
+                <thead>
+                  <tr>
+                    <th>رقم الفاتورة</th>
+                    <th>العميل</th>
+                    <th className="df-text-center">السداد</th>
+                    <th className="df-text-center">الحالة</th>
+                    <th className="df-text-center">الإجمالي</th>
+                    <th className="df-text-center">المتبقي</th>
+                    <th className="df-text-center">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((inv) => {
+                    const statusInfo = INVOICE_STATUS_META[inv.status] || {
+                      text: inv.status,
+                      cls: 'df-badge-muted',
+                    };
+                    const payStatusKey = getInvoicePaymentStatus(inv);
+                    const payStatusInfo = PAYMENT_STATUS_META[payStatusKey] || PAYMENT_STATUS_META.PAID;
+                    const rem = Number(inv.remaining_amount || 0);
+
+                    return (
+                      <tr key={inv.id}>
+                        <td className="df-mono" style={{ fontWeight: 700 }}>
+                          <div>{inv.invoice_number || `#${inv.id}`}</div>
+                          <div style={{ fontFamily: 'inherit', fontSize: 10.5, color: '#94a3b8' }}>
+                            {formatDateTime(inv.created_at)}
+                          </div>
+                        </td>
+                        <td>{inv.customer_name || 'عميل نقدي'}</td>
+                        <td className="df-text-center">
+                          <span className={`df-badge ${payStatusInfo.cls}`}>{payStatusInfo.text}</span>
+                          <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2 }}>
+                            {PAYMENT_LABELS[String(inv.payment_method).toLowerCase()] || inv.payment_method}
+                          </div>
+                        </td>
+                        <td className="df-text-center">
+                          <span className={`df-badge ${statusInfo.cls}`}>{statusInfo.text}</span>
+                        </td>
+                        <td className="df-text-center df-num">
+                          <strong style={{ color: '#0b74de' }}>
+                            {formatMoney(inv.total_amount ?? inv.total, currency)}
+                          </strong>
+                        </td>
+                        <td className="df-text-center df-num">
+                          {rem > 0 ? (
+                            <strong style={{ color: '#dc2626' }}>{formatMoney(rem, currency)}</strong>
+                          ) : (
+                            <span style={{ color: '#94a3b8' }}>—</span>
+                          )}
+                        </td>
+                        <td className="df-text-center">
+                          <div style={{ display: 'inline-flex', gap: 5 }}>
+                            <button
+                              type="button"
+                              onClick={() => onReprint(inv.id)}
+                              className="df-btn df-btn-sm"
+                              title="طباعة مباشرة على الطابعة الافتراضية"
+                            >
+                              <Printer size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenReturn(inv.invoice_number || inv.id)}
+                              className="df-btn df-btn-soft-primary df-btn-sm"
+                            >
+                              <RotateCcw size={12} /> مرتجع
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------------
+   4. المكوّن الرئيسي: شاشة فاتورة البيع (POS)
+   -------------------------------------------------------------------------- */
+export default function PosPage() {
   const [initializing, setInitializing] = useState(true);
   const [activeShift, setActiveShift] = useState(null);
   const [openingCashInput, setOpeningCashInput] = useState('0');
   const [openingShiftLoading, setOpeningShiftLoading] = useState(false);
 
-  // --- المنتجات والبحث والعرض ---
   const [products, setProducts] = useState([]);
+  const [companyInfo, setCompanyInfo] = useState(null);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [stockFilter, setStockFilter] = useState('all'); // all | in_stock | low
   const [viewMode, setViewMode] = useState('grid'); // grid | table
 
-  // --- السلة والفاتورة الحالية ---
   const [cart, setCart] = useState([]);
   const [customerName, setCustomerName] = useState('عميل نقدي');
   const [paymentMode, setPaymentMode] = useState('cash'); // cash | visa | instapay | wallet | credit | partial
-  const [partialMethod, setPartialMethod] = useState('cash'); // طريقة سداد الجزء المدفوع
+  const [partialMethod, setPartialMethod] = useState('cash');
   const [discount, setDiscount] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
   const [savingAction, setSavingAction] = useState(null); // null | 'save' | 'print'
 
-  // --- الفواتير المعلقة والسابقة ---
   const [heldInvoices, setHeldInvoices] = useState(() => {
     try {
       const saved = localStorage.getItem(HELD_INVOICES_KEY);
@@ -1078,118 +1736,28 @@ const PosPage = () => {
   const [recentInvoices, setRecentInvoices] = useState([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
 
-  // --- المرتجع الجزئي والكلي ---
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnInvoiceId, setReturnInvoiceId] = useState('');
 
-  // --- نافذة إغلاق الوردية ---
-  const [closeModalState, setCloseModalState] = useState({
-    isOpen: false,
-    shift: null,
-    isForced: false,
-  });
+  const [closeModalState, setCloseModalState] = useState({ isOpen: false, shift: null, isForced: false });
   const [actualCash, setActualCash] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
   const [closingShift, setClosingShift] = useState(false);
-
-  // --- ملخص الإغلاق ---
   const [closeSummary, setCloseSummary] = useState(null);
 
-  // --- التنبيهات والمراجع ---
   const [message, setMessage] = useState({ type: '', text: '' });
   const searchInputRef = useRef(null);
   const customerInputRef = useRef(null);
   const alertTimerRef = useRef(null);
 
+  const currency = companyInfo?.currency || 'ج.م';
+
   const showAlert = useCallback((type, text) => {
     setMessage({ type, text });
     if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
-    alertTimerRef.current = setTimeout(() => {
-      setMessage({ type: '', text: '' });
-    }, 4500);
+    alertTimerRef.current = setTimeout(() => setMessage({ type: '', text: '' }), 4500);
   }, []);
 
-  const handleApiError = useCallback(
-    (err, fallbackText) => {
-      if (err.response?.status === 401) {
-        showAlert('error', 'انتهت جلسة تسجيل الدخول، يرجى تسجيل الدخول مرة أخرى.');
-        return;
-      }
-      showAlert('error', err.response?.data?.message || fallbackText);
-    },
-    [showAlert]
-  );
-
-  // الطباعة المباشرة على الطابعة الافتراضية (بدون نافذة منبثقة أو خطوة إضافية)
-  // عند برمجة الطابعة الافتراضية مستقبلاً يكفي ربطها داخل فرع DEFAULT_PRINTER_CONFIG هنا فقط
-  const printToDefaultPrinter = useCallback(
-    async (inv) => {
-      if (!inv) return;
-
-      if (DEFAULT_PRINTER_CONFIG.mode === 'backend_api' && DEFAULT_PRINTER_CONFIG.apiEndpoint) {
-        try {
-          await axios.post(
-            DEFAULT_PRINTER_CONFIG.apiEndpoint,
-            { invoice: inv, printer: DEFAULT_PRINTER_CONFIG.printerName },
-            { headers: { Authorization: `Bearer ${getAuthToken()}` } }
-          );
-          return;
-        } catch (err) {
-          console.error('DEFAULT PRINTER API ERROR:', err);
-          showAlert('error', 'تعذر الإرسال لخادم الطابعة الافتراضية — سيتم استخدام طباعة المتصفح');
-        }
-      }
-
-      // طباعة فورية صامتة عبر iframe مخفي موجه للطابعة الافتراضية للنظام
-      const html = buildThermalReceiptHtml(inv);
-      const iframe = document.createElement('iframe');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.style.visibility = 'hidden';
-      document.body.appendChild(iframe);
-
-      const cleanup = () => {
-        setTimeout(() => {
-          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-        }, 1200);
-      };
-
-      const doc = iframe.contentWindow?.document;
-      if (!doc) {
-        cleanup();
-        showAlert('error', 'تعذر تجهيز الطباعة المباشرة على الطابعة الافتراضية');
-        return;
-      }
-
-      doc.open();
-      doc.write(html);
-      doc.close();
-
-      setTimeout(() => {
-        try {
-          const win = iframe.contentWindow;
-          if (!win) return cleanup();
-          win.addEventListener('afterprint', cleanup, { once: true });
-          win.focus();
-          win.print();
-          // تنظيف احتياطي في حال لم يُطلق المتصفح حدث afterprint
-          setTimeout(cleanup, 6000);
-        } catch (err) {
-          console.error('DIRECT PRINT ERROR:', err);
-          cleanup();
-          showAlert('error', 'تعذر إرسال الفاتورة إلى الطابعة الافتراضية');
-        }
-      }, 150);
-    },
-    [showAlert]
-  );
-
-  // إعادة ضبط الفاتورة وإغلاقها لبدء فاتورة جديدة فوراً
   const resetAndCloseInvoice = useCallback(() => {
     setCart([]);
     setCustomerName('عميل نقدي');
@@ -1200,11 +1768,23 @@ const PosPage = () => {
     setTimeout(() => searchInputRef.current?.focus(), 50);
   }, []);
 
+  const triggerReceiptPrint = useCallback(
+    async (invoice) => {
+      try {
+        await printSaleReceipt(invoice, companyInfo);
+      } catch (err) {
+        console.error('DIRECT PRINT ERROR:', err);
+        showAlert('error', err.message || 'تعذر إرسال الفاتورة إلى الطابعة الافتراضية');
+      }
+    },
+    [companyInfo, showAlert]
+  );
+
   useEffect(() => {
     try {
       localStorage.setItem(HELD_INVOICES_KEY, JSON.stringify(heldInvoices));
     } catch {
-      // تجاهل أخطاء مساحة التخزين
+      // تجاهل أخطاء مساحة التخزين المحلية
     }
   }, [heldInvoices]);
 
@@ -1214,38 +1794,32 @@ const PosPage = () => {
     };
   }, []);
 
-  // --- جلب المنتجات ---
+  // --- جلب المنتجات والوردية وبيانات الشركة ---
   const fetchProducts = useCallback(async () => {
     setLoadingProducts(true);
     try {
-      const res = await posApi.get('/products');
-      setProducts(Array.isArray(res.data) ? res.data : []);
+      const data = await api.get('/pos/products');
+      setProducts(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error('خطأ في جلب المنتجات:', err);
-      handleApiError(err, 'تعذر جلب المنتجات من السيرفر');
+      if (err.status !== 401) {
+        showAlert('error', err.message || 'تعذر جلب المنتجات من السيرفر');
+      }
     } finally {
       setLoadingProducts(false);
     }
-  }, [handleApiError]);
+  }, [showAlert]);
 
-  // --- جلب الوردية النشطة تلقائياً ---
   const fetchActiveShift = useCallback(async () => {
     try {
-      const res = await posApi.get('/shifts/active');
-      const shift = res.data;
-      if (shift && shift.id && shift.status === 'OPEN') {
-        setActiveShift(shift);
-      } else {
-        setActiveShift(null);
-      }
+      const shift = await api.get('/pos/shifts/active');
+      setActiveShift(shift && shift.id && shift.status === 'OPEN' ? shift : null);
     } catch (err) {
-      console.error('خطأ في جلب الوردية النشطة:', err);
       setActiveShift(null);
-      if (err.response?.status !== 404) {
-        handleApiError(err, 'تعذر التحقق من حالة الوردية الحالية');
+      if (err.status !== 401 && err.status !== 404) {
+        showAlert('error', err.message || 'تعذر التحقق من حالة الوردية الحالية');
       }
     }
-  }, [handleApiError]);
+  }, [showAlert]);
 
   useEffect(() => {
     const init = async () => {
@@ -1254,48 +1828,46 @@ const PosPage = () => {
       setInitializing(false);
     };
     init();
+
+    // جلب بيانات الشركة بصمت لطباعة الاسم والشعار والعنوان والرقم الضريبي على الإيصال
+    api
+      .get('/company', { skipAuthRedirect: true })
+      .then((data) => {
+        if (data && typeof data === 'object') setCompanyInfo(data);
+      })
+      .catch(() => {});
   }, [fetchActiveShift, fetchProducts]);
 
   useEffect(() => {
-    if (activeShift && searchInputRef.current) {
-      searchInputRef.current.focus();
-    }
+    if (activeShift) searchInputRef.current?.focus();
   }, [activeShift]);
 
-  // --- فتح وردية جديدة ---
+  // --- إدارة الورديات ---
   const handleOpenShift = async (e) => {
     e.preventDefault();
     const openingCashValue = Number(openingCashInput || 0);
-
     if (!Number.isFinite(openingCashValue) || openingCashValue < 0) {
       return showAlert('error', 'يرجى إدخال رصيد افتتاحي صحيح (0 أو أكثر)');
     }
 
     setOpeningShiftLoading(true);
     try {
-      const res = await posApi.post('/shifts/open', {
-        opening_cash: openingCashValue,
-      });
-
-      const openedShift = res.data.shift || res.data;
+      const data = await api.post('/pos/shifts/open', { opening_cash: openingCashValue });
+      const openedShift = data?.shift || data;
       setActiveShift(openedShift);
       setOpeningCashInput('0');
       showAlert('success', `تم فتح الوردية رقم #${openedShift.id} بنجاح`);
     } catch (err) {
-      if (err.response?.status === 409 && err.response?.data?.code === 'SHIFT_ALREADY_OPEN') {
-        const existingShift = err.response.data.activeShift;
+      if (err.status === 409 && err.data?.code === 'SHIFT_ALREADY_OPEN') {
         setActualCash('');
         setCloseNotes('');
-        setCloseModalState({
-          isOpen: true,
-          shift: existingShift,
-          isForced: true,
-        });
-        showAlert('error', err.response.data.message || 'لديك وردية مفتوحة بالفعل');
+        setCloseModalState({ isOpen: true, shift: err.data.activeShift, isForced: true });
+        showAlert('error', err.message || 'لديك وردية مفتوحة بالفعل');
         return;
       }
-
-      handleApiError(err, 'تعذر فتح الوردية');
+      if (err.status !== 401) {
+        showAlert('error', err.message || 'تعذر فتح الوردية');
+      }
     } finally {
       setOpeningShiftLoading(false);
     }
@@ -1305,11 +1877,7 @@ const PosPage = () => {
     if (!activeShift) return;
     setActualCash('');
     setCloseNotes('');
-    setCloseModalState({
-      isOpen: true,
-      shift: activeShift,
-      isForced: false,
-    });
+    setCloseModalState({ isOpen: true, shift: activeShift, isForced: false });
   };
 
   const handleResumePendingShift = () => {
@@ -1331,29 +1899,27 @@ const PosPage = () => {
 
     setClosingShift(true);
     try {
-      const res = await posApi.post(`/shifts/${targetShift.id}/close`, {
+      const data = await api.post(`/pos/shifts/${targetShift.id}/close`, {
         actual_cash: cashValue,
         notes: closeNotes.trim(),
       });
-
       setCloseModalState({ isOpen: false, shift: null, isForced: false });
       setActualCash('');
       setCloseNotes('');
       setActiveShift(null);
       resetAndCloseInvoice();
-      setCloseSummary(res.data.summary || res.data.shift || null);
-      showAlert('success', res.data.message || 'تم إغلاق الوردية وجرد الدرج بنجاح');
+      setCloseSummary(data?.summary || data?.shift || null);
+      showAlert('success', data?.message || 'تم إغلاق الوردية وجرد الدرج بنجاح');
     } catch (err) {
-      handleApiError(err, 'تعذر إغلاق الوردية');
+      if (err.status !== 401) {
+        showAlert('error', err.message || 'تعذر إغلاق الوردية');
+      }
     } finally {
       setClosingShift(false);
     }
   };
 
   // --- إدارة السلة والباركود ---
-  const getProductPrice = (product) => Number(product.price ?? product.sale_price ?? 0);
-  const getProductStock = (product) => Number(product.stock ?? product.stock_qty ?? 0);
-
   const addToCart = useCallback(
     (product) => {
       const stock = getProductStock(product);
@@ -1381,7 +1947,6 @@ const PosPage = () => {
     [showAlert]
   );
 
-  // البحث بالباركود مع بحث احتياطي على السيرفر إذا تجاوز عدد المنتجات 300 صنف
   const handleBarcodeSubmit = async (e) => {
     e.preventDefault();
     const term = searchTerm.trim();
@@ -1395,14 +1960,13 @@ const PosPage = () => {
       );
 
     let exactMatch = findExact(products);
-
     if (!exactMatch) {
       try {
-        const res = await posApi.get('/products', { params: { q: term } });
-        const remoteList = Array.isArray(res.data) ? res.data : [];
+        const remote = await api.get('/pos/products', { params: { q: term } });
+        const remoteList = Array.isArray(remote) ? remote : [];
         exactMatch = findExact(remoteList) || (remoteList.length === 1 ? remoteList[0] : null);
       } catch {
-        // تجاهل والاعتماد على نتيجة البحث المحلي
+        // الاكتفاء بنتيجة البحث المحلي
       }
     }
 
@@ -1418,15 +1982,13 @@ const PosPage = () => {
     setCart((prevCart) =>
       prevCart
         .map((item) => {
-          if (item.id === id) {
-            const newQty = Number((item.quantity + delta).toFixed(3));
-            if (newQty > item.stock) {
-              showAlert('error', `الحد الأقصى المتاح هو ${item.stock}`);
-              return item;
-            }
-            return { ...item, quantity: newQty };
+          if (item.id !== id) return item;
+          const newQty = Number((item.quantity + delta).toFixed(3));
+          if (newQty > item.stock) {
+            showAlert('error', `الحد الأقصى المتاح هو ${item.stock}`);
+            return item;
           }
-          return item;
+          return { ...item, quantity: newQty };
         })
         .filter((item) => item.quantity > 0)
     );
@@ -1436,11 +1998,7 @@ const PosPage = () => {
     if (rawValue === '') return;
     const qty = Number(rawValue);
     if (!Number.isFinite(qty) || qty < 0) return;
-
-    if (qty === 0) {
-      removeFromCart(id);
-      return;
-    }
+    if (qty === 0) return removeFromCart(id);
 
     setCart((prevCart) =>
       prevCart.map((item) => {
@@ -1459,11 +2017,10 @@ const PosPage = () => {
   };
 
   // --- الحسابات المالية للفاتورة ---
-  const subtotal = Number(
-    cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toFixed(2)
-  );
+  const subtotal = Number(cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toFixed(2));
+  const uniqueItemsCount = cart.length;
   const totalCartUnits = Number(
-    cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0).toFixed(2)
+    cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0).toFixed(3)
   );
   const discountValue = Number(discount || 0);
   const finalTotal = Math.max(0, Number((subtotal - discountValue).toFixed(2)));
@@ -1477,9 +2034,7 @@ const PosPage = () => {
     (isCreditMode || isPartialMode) && (!trimmedCustomer || trimmedCustomer === 'عميل نقدي');
 
   const hasPaidInput = isCashMode && paidAmount !== '';
-  const changeDue = hasPaidInput
-    ? Math.max(0, Number((Number(paidAmount) - finalTotal).toFixed(2)))
-    : 0;
+  const changeDue = hasPaidInput ? Math.max(0, Number((Number(paidAmount) - finalTotal).toFixed(2))) : 0;
 
   const partialPaidNumeric = isPartialMode && paidAmount !== '' ? Number(paidAmount) : 0;
   const partialRemaining = isPartialMode
@@ -1489,12 +2044,8 @@ const PosPage = () => {
   // --- حفظ الفاتورة (إغلاق فقط أو طباعة مباشرة على الطابعة الافتراضية) ---
   const handleSaveInvoice = useCallback(
     async (shouldPrint = false) => {
-      if (!activeShift?.id) {
-        return showAlert('error', 'يجب فتح وردية أولاً لإتمام البيع');
-      }
-      if (cart.length === 0) {
-        return showAlert('error', 'السلة فارغة، أضف منتجات أولاً');
-      }
+      if (!activeShift?.id) return showAlert('error', 'يجب فتح وردية أولاً لإتمام البيع');
+      if (cart.length === 0) return showAlert('error', 'السلة فارغة، أضف منتجات أولاً');
       if (!Number.isFinite(discountValue) || discountValue < 0) {
         return showAlert('error', 'قيمة الخصم غير صالحة');
       }
@@ -1502,75 +2053,56 @@ const PosPage = () => {
         return showAlert('error', 'قيمة الخصم لا يمكن أن تتجاوز الإجمالي الفرعي');
       }
 
-      if (isCreditMode || isPartialMode) {
-        if (!trimmedCustomer || trimmedCustomer === 'عميل نقدي') {
-          customerInputRef.current?.focus();
-          customerInputRef.current?.select();
-          return showAlert(
-            'error',
-            isCreditMode
-              ? 'يرجى إدخال اسم العميل لتسجيل الفاتورة الآجلة على حسابه'
-              : 'يرجى إدخال اسم العميل لتسجيل المبلغ المتبقي (الآجل) على حسابه'
-          );
-        }
+      if ((isCreditMode || isPartialMode) && (!trimmedCustomer || trimmedCustomer === 'عميل نقدي')) {
+        customerInputRef.current?.focus();
+        customerInputRef.current?.select();
+        return showAlert(
+          'error',
+          isCreditMode
+            ? 'يرجى إدخال اسم العميل لتسجيل الفاتورة الآجلة على حسابه'
+            : 'يرجى إدخال اسم العميل لتسجيل المبلغ المتبقي (الآجل) على حسابه'
+        );
       }
 
-      let payloadPaidAmount;
+      let payloadPaidAmount = finalTotal;
       if (isCreditMode) {
         payloadPaidAmount = 0;
       } else if (isPartialMode) {
         const parsed = paidAmount === '' ? NaN : Number(paidAmount);
         if (!Number.isFinite(parsed) || parsed <= 0) {
-          return showAlert(
-            'error',
-            'أدخل المبلغ المسدد الآن (أكبر من صفر)، أو اختر "الأجل" إذا لم يُسدد شيء'
-          );
+          return showAlert('error', 'أدخل المبلغ المسدد الآن (أكبر من صفر)، أو اختر "الأجل" إذا لم يُسدد شيء');
         }
         if (parsed >= finalTotal) {
-          return showAlert(
-            'error',
-            'المبلغ المدفوع يغطي كامل الفاتورة — اختر طريقة الدفع الكاملة بدلاً من "سداد"'
-          );
+          return showAlert('error', 'المبلغ المدفوع يغطي كامل الفاتورة — اختر طريقة الدفع الكاملة بدلاً من "سداد"');
         }
         payloadPaidAmount = Number(parsed.toFixed(2));
       } else if (hasPaidInput) {
         const parsed = Number(paidAmount);
         if (!Number.isFinite(parsed) || parsed < finalTotal) {
-          return showAlert(
-            'error',
-            'المبلغ المدفوع أقل من صافي الفاتورة — استخدم زر "سداد" أو "الأجل"'
-          );
+          return showAlert('error', 'المبلغ المدفوع أقل من صافي الفاتورة — استخدم زر "سداد" أو "الأجل"');
         }
         payloadPaidAmount = Number(parsed.toFixed(2));
-      } else {
-        payloadPaidAmount = finalTotal;
       }
 
       setSavingAction(shouldPrint ? 'print' : 'save');
       try {
-        const payload = {
+        const data = await api.post('/pos/sales', {
           shift_id: activeShift.id,
           customer_name: trimmedCustomer || 'عميل نقدي',
-          items: cart.map((item) => ({
-            product_id: item.id,
-            quantity: item.quantity,
-          })),
+          items: cart.map((item) => ({ product_id: item.id, quantity: item.quantity })),
           discount: discountValue,
           payment_method: isPartialMode ? partialMethod : paymentMode,
           is_partial: isPartialMode,
           partial_method: isPartialMode ? partialMethod : undefined,
           paid_amount: payloadPaidAmount,
-        };
+        });
 
-        const res = await posApi.post('/sales', payload);
-        const savedInvoice = res.data.invoice || res.data;
-
-        // إغلاق الفاتورة وإعادة التهيئة لبدء فاتورة جديدة فوراً
+        const savedInvoice = data?.invoice || data;
         resetAndCloseInvoice();
         fetchProducts();
 
         if (shouldPrint) {
-          printToDefaultPrinter(savedInvoice);
+          triggerReceiptPrint(savedInvoice);
           showAlert(
             'success',
             `تم حفظ الفاتورة (${savedInvoice.invoice_number || savedInvoice.id}) وإرسالها للطباعة المباشرة`
@@ -1578,13 +2110,14 @@ const PosPage = () => {
         } else {
           showAlert(
             'success',
-            res.data.message ||
+            data?.message ||
               `تم حفظ الفاتورة (${savedInvoice.invoice_number || savedInvoice.id}) وإغلاقها بنجاح`
           );
         }
       } catch (err) {
-        console.error('خطأ في حفظ الفاتورة:', err);
-        handleApiError(err, 'حدث خطأ أثناء حفظ الفاتورة');
+        if (err.status !== 401) {
+          showAlert('error', err.message || 'حدث خطأ أثناء حفظ الفاتورة');
+        }
       } finally {
         setSavingAction(null);
       }
@@ -1595,17 +2128,16 @@ const PosPage = () => {
       discountValue,
       fetchProducts,
       finalTotal,
-      handleApiError,
       hasPaidInput,
       isCreditMode,
       isPartialMode,
       paidAmount,
       partialMethod,
       paymentMode,
-      printToDefaultPrinter,
       resetAndCloseInvoice,
       showAlert,
       subtotal,
+      triggerReceiptPrint,
       trimmedCustomer,
     ]
   );
@@ -1644,10 +2176,20 @@ const PosPage = () => {
     setHeldInvoices((prev) => prev.filter((inv) => inv.id !== id));
   };
 
-  // --- اختصارات لوحة المفاتيح السريعة (F2 بحث / F8 تعليق / F9 حفظ / F10 طباعة) ---
+  // --- اختصارات لوحة المفاتيح (F2 بحث / F8 تعليق / F9 حفظ / F10 طباعة / Esc إغلاق) ---
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (showHeldModal) return setShowHeldModal(false);
+        if (showInvoicesModal) return setShowInvoicesModal(false);
+        if (closeModalState.isOpen && !closeModalState.isForced) {
+          setCloseModalState({ isOpen: false, shift: null, isForced: false });
+        }
+        return;
+      }
+
       if (!activeShift || closeModalState.isOpen || showReturnModal) return;
+
       if (e.key === 'F2') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -1666,7 +2208,9 @@ const PosPage = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeShift,
-    closeModalState.isOpen,
+    closeModalState,
+    showHeldModal,
+    showInvoicesModal,
     showReturnModal,
     savingAction,
     cart.length,
@@ -1674,20 +2218,22 @@ const PosPage = () => {
     handleHoldInvoice,
   ]);
 
-  // --- آخر الفواتير ---
+  // --- سجل الفواتير والمرتجعات وإعادة الطباعة ---
   const openRecentInvoices = async () => {
     setShowInvoicesModal(true);
     setLoadingInvoices(true);
     try {
-      const res = await posApi.get('/sales', {
+      const data = await api.get('/pos/sales', {
         params: {
           limit: 30,
           ...(activeShift?.id ? { shift_id: activeShift.id } : {}),
         },
       });
-      setRecentInvoices(Array.isArray(res.data) ? res.data : []);
+      setRecentInvoices(Array.isArray(data) ? data : []);
     } catch (err) {
-      handleApiError(err, 'تعذر جلب سجل الفواتير');
+      if (err.status !== 401) {
+        showAlert('error', err.message || 'تعذر جلب سجل الفواتير');
+      }
     } finally {
       setLoadingInvoices(false);
     }
@@ -1701,11 +2247,13 @@ const PosPage = () => {
 
   const handleReprintFromList = async (invoiceId) => {
     try {
-      const res = await posApi.get(`/sales/${invoiceId}`);
-      printToDefaultPrinter(res.data);
+      const invoice = await api.get(`/pos/sales/${invoiceId}`);
+      await triggerReceiptPrint(invoice);
       showAlert('success', 'تم إرسال الفاتورة إلى الطابعة الافتراضية');
     } catch (err) {
-      handleApiError(err, 'تعذر تحميل تفاصيل الفاتورة للطباعة');
+      if (err.status !== 401) {
+        showAlert('error', err.message || 'تعذر تحميل تفاصيل الفاتورة للطباعة');
+      }
     }
   };
 
@@ -1717,10 +2265,7 @@ const PosPage = () => {
 
     const q = searchTerm.trim().toLowerCase();
     if (!q) return true;
-    return (
-      p.name?.toLowerCase().includes(q) ||
-      (p.barcode && String(p.barcode).toLowerCase().includes(q))
-    );
+    return p.name?.toLowerCase().includes(q) || (p.barcode && String(p.barcode).toLowerCase().includes(q));
   });
 
   const inStockCount = products.filter((p) => getProductStock(p) > 0).length;
@@ -1730,27 +2275,25 @@ const PosPage = () => {
   }).length;
 
   return (
-    <div className="df-pos-root">
-      <style>{DAFTRA_POS_STYLES}</style>
+    <div className="df-page">
+      <style>{POS_STYLES}</style>
 
-      {/* الشريط العلوي بأسلوب دفترة */}
-      <header className="df-pos-topbar">
-        <div className="df-pos-brand">
-          <div className="df-pos-brand-icon">
+      {/* الشريط العلوي */}
+      <header className="df-topbar">
+        <div className="df-topbar-brand">
+          <div className="df-topbar-icon">
             <Calculator size={20} />
           </div>
           <div>
-            <div className="df-pos-title-row">
-              <h1 className="df-pos-title">فاتورة بيع (POS)</h1>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h1 className="df-topbar-title">فاتورة بيع (POS)</h1>
               {activeShift ? (
-                <span className="df-pos-badge df-pos-badge-success">
-                  <span className="df-pos-badge-dot" />
-                  وردية مفتوحة #{activeShift.id}
+                <span className="df-badge df-badge-success">
+                  <span className="df-pos-badge-dot" /> وردية مفتوحة #{activeShift.id}
                 </span>
               ) : (
-                <span className="df-pos-badge df-pos-badge-danger">
-                  <span className="df-pos-badge-dot" />
-                  لا توجد وردية مفتوحة
+                <span className="df-badge df-badge-danger">
+                  <span className="df-pos-badge-dot" /> لا توجد وردية مفتوحة
                 </span>
               )}
             </div>
@@ -1759,13 +2302,12 @@ const PosPage = () => {
                 <span className="df-pos-meta-item">
                   <Banknote size={14} color="#0b74de" />
                   الافتتاحي:{' '}
-                  <strong className="df-pos-num" style={{ color: '#1b2a4a' }}>
-                    {formatMoney(activeShift.opening_cash)} ج.م
+                  <strong className="df-num" style={{ color: '#1b2a4a' }}>
+                    {formatMoney(activeShift.opening_cash, currency)}
                   </strong>
                 </span>
                 <span className="df-pos-meta-item">
-                  <Clock size={14} />
-                  {formatDateTime(activeShift.opened_at)}
+                  <Clock size={14} /> {formatDateTime(activeShift.opened_at)}
                 </span>
               </div>
             ) : (
@@ -1774,37 +2316,33 @@ const PosPage = () => {
           </div>
         </div>
 
-        <div className="df-pos-actions">
-          <button type="button" onClick={openRecentInvoices} className="df-pos-btn">
-            <FileText size={15} />
-            الفواتير
+        <div className="df-topbar-actions">
+          <button type="button" onClick={openRecentInvoices} className="df-btn">
+            <FileText size={15} /> الفواتير
           </button>
           <button
             type="button"
             onClick={() => openReturnForInvoice('')}
-            className="df-pos-btn df-pos-btn-soft-primary"
+            className="df-btn df-btn-soft-primary"
           >
-            <RotateCcw size={15} />
-            مرتجع فاتورة
+            <RotateCcw size={15} /> مرتجع فاتورة
           </button>
           {activeShift && (
             <>
               <button
                 type="button"
                 onClick={() => setShowHeldModal(true)}
-                className="df-pos-btn df-pos-btn-warning"
+                className="df-btn df-btn-warning"
               >
-                <Pause size={15} />
-                المعلقة
-                <span className="df-pos-count-pill df-pos-num">{heldInvoices.length}</span>
+                <Pause size={15} /> المعلقة
+                <span className="df-pos-count-pill df-num">{heldInvoices.length}</span>
               </button>
               <button
                 type="button"
                 onClick={openManualCloseModal}
-                className="df-pos-btn df-pos-btn-soft-danger"
+                className="df-btn df-btn-soft-danger"
               >
-                <Lock size={15} />
-                إغلاق الوردية
+                <Lock size={15} /> إغلاق الوردية
               </button>
             </>
           )}
@@ -1813,20 +2351,12 @@ const PosPage = () => {
 
       {/* شريط التنبيهات */}
       {message.text && (
-        <div
-          className={`df-pos-alert ${
-            message.type === 'error' ? 'df-pos-alert-error' : 'df-pos-alert-success'
-          }`}
-        >
+        <div className={`df-alert df-alert-${message.type === 'error' ? 'error' : 'success'}`}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             {message.type === 'error' ? <ShieldAlert size={16} /> : <Check size={16} />}
             {message.text}
           </span>
-          <button
-            type="button"
-            className="df-pos-alert-close"
-            onClick={() => setMessage({ type: '', text: '' })}
-          >
+          <button type="button" className="df-alert-close" onClick={() => setMessage({ type: '', text: '' })}>
             <X size={16} />
           </button>
         </div>
@@ -1834,1042 +2364,146 @@ const PosPage = () => {
 
       {/* المحتوى الرئيسي */}
       {initializing ? (
-        <div className="df-pos-panel" style={{ padding: '70px 20px', textAlign: 'center' }}>
-          <RefreshCw size={26} color="#0b74de" className="df-pos-spin" />
+        <div className="df-panel" style={{ padding: '70px 20px', textAlign: 'center' }}>
+          <RefreshCw size={26} color="#0b74de" className="df-spin" />
           <p style={{ marginTop: 10, color: '#64748b', fontWeight: 700 }}>
             جاري التحقق من حالة الوردية وتحميل الأصناف...
           </p>
         </div>
       ) : !activeShift ? (
-        /* بطاقة فتح وردية جديدة */
-        <div className="df-pos-panel df-pos-center-card">
-          <div className="df-pos-panel-header">
-            <h2 className="df-pos-panel-title">
-              <KeyRound size={17} color="#38bdf8" />
-              فتح جلسة / وردية بيع جديدة
-            </h2>
-          </div>
-
-          <form onSubmit={handleOpenShift} className="df-pos-center-body">
-            <div className="df-pos-alert df-pos-alert-info" style={{ margin: 0, alignItems: 'flex-start' }}>
-              <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span style={{ fontWeight: 600 }}>
-                أدخل عهدة الدرج الافتتاحية (الفكة) لبدء الوردية. لن يسمح النظام بفتح وردية أخرى قبل
-                إغلاق هذه الوردية وجردها.
-              </span>
-            </div>
-
-            <div>
-              <label className="df-pos-label">الرصيد النقدي الافتتاحي بالدرج (ج.م)</label>
-              <input
-                type="number"
-                step="any"
-                min="0"
-                required
-                value={openingCashInput}
-                onChange={(e) => setOpeningCashInput(e.target.value)}
-                className="df-pos-input df-pos-num"
-                style={{ fontSize: 16, padding: '10px 12px', fontWeight: 800 }}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={openingShiftLoading}
-              className="df-pos-btn df-pos-btn-success df-pos-btn-block"
-            >
-              {openingShiftLoading ? (
-                <>
-                  <RefreshCw size={16} className="df-pos-spin" />
-                  جاري فتح الوردية...
-                </>
-              ) : (
-                <>
-                  <Check size={16} />
-                  فتح الوردية وبدء البيع
-                </>
-              )}
-            </button>
-          </form>
-        </div>
+        <OpenShiftCard
+          openingCashInput={openingCashInput}
+          onChange={setOpeningCashInput}
+          onSubmit={handleOpenShift}
+          loading={openingShiftLoading}
+          currency={currency}
+        />
       ) : (
-        /* شاشة الكاشير الرئيسية */
-        <div className="df-pos-grid">
-          {/* العمود الأيمن: البحث والأصناف */}
-          <section className="df-pos-panel">
-            <div className="df-pos-catalog-bar">
-              <form onSubmit={handleBarcodeSubmit} className="df-pos-search-form">
-                <div className="df-pos-input-wrap">
-                  <span className="df-pos-input-icon">
-                    <Search size={16} />
-                  </span>
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="امسح الباركود أو ابحث باسم الصنف... (F2)"
-                    className="df-pos-input df-pos-input-with-icon"
-                  />
-                </div>
-                <button type="submit" className="df-pos-btn df-pos-btn-primary">
-                  <Plus size={15} />
-                  إضافة
-                </button>
-                <button
-                  type="button"
-                  onClick={fetchProducts}
-                  title="تحديث المخزون"
-                  className="df-pos-btn"
-                >
-                  <RefreshCw size={15} className={loadingProducts ? 'df-pos-spin' : ''} />
-                </button>
-              </form>
+        <>
+          <PosCommandBar
+            searchInputRef={searchInputRef}
+            searchTerm={searchTerm}
+            onSearchChange={setSearchTerm}
+            onSearchSubmit={handleBarcodeSubmit}
+            onRefreshProducts={fetchProducts}
+            loadingProducts={loadingProducts}
+            paymentMode={paymentMode}
+            onSelectPaymentMode={(mode) => {
+              setPaymentMode(mode);
+              setPaidAmount('');
+              if (mode !== 'partial') setPartialMethod('cash');
+            }}
+            uniqueItemsCount={uniqueItemsCount}
+            totalCartUnits={totalCartUnits}
+            finalTotal={finalTotal}
+            discountValue={discountValue}
+            isCreditMode={isCreditMode}
+            isPartialMode={isPartialMode}
+            partialRemaining={partialRemaining}
+            currency={currency}
+          />
 
-              <div className="df-pos-filter-row">
-                <div className="df-pos-filter-tabs">
-                  {[
-                    { id: 'all', label: `الكل (${products.length})` },
-                    { id: 'in_stock', label: `متوفر (${inStockCount})` },
-                    { id: 'low', label: `منخفض المخزون (${lowStockCount})` },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setStockFilter(tab.id)}
-                      className={`df-pos-tab ${stockFilter === tab.id ? 'active' : ''}`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+          <div className="df-pos-grid">
+            <ProductCatalogPanel
+              totalProducts={products.length}
+              inStockCount={inStockCount}
+              lowStockCount={lowStockCount}
+              filteredProducts={filteredProducts}
+              stockFilter={stockFilter}
+              onStockFilterChange={setStockFilter}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              loading={loadingProducts}
+              onAddToCart={addToCart}
+              currency={currency}
+            />
 
-                <div className="df-pos-view-switch">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    title="عرض بطاقات"
-                    className={`df-pos-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                  >
-                    <LayoutGrid size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('table')}
-                    title="عرض جدول"
-                    className={`df-pos-view-btn ${viewMode === 'table' ? 'active' : ''}`}
-                  >
-                    <List size={15} />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="df-pos-catalog-body">
-              {loadingProducts && products.length === 0 ? (
-                <div className="df-pos-empty">
-                  <RefreshCw size={22} className="df-pos-spin" />
-                  <span>جاري تحميل الأصناف...</span>
-                </div>
-              ) : filteredProducts.length === 0 ? (
-                <div className="df-pos-empty">
-                  <Package size={34} />
-                  <strong>لا توجد أصناف مطابقة للبحث</strong>
-                </div>
-              ) : viewMode === 'grid' ? (
-                <div className="df-pos-products-grid">
-                  {filteredProducts.map((product) => {
-                    const price = getProductPrice(product);
-                    const stock = getProductStock(product);
-                    const hasDiscount =
-                      product.discount_price !== null &&
-                      Number(product.discount_price) > 0 &&
-                      Number(product.discount_price) < Number(product.sale_price);
-                    const stockCls =
-                      stock <= 0
-                        ? 'df-pos-stock-out'
-                        : stock <= 5
-                        ? 'df-pos-stock-low'
-                        : 'df-pos-stock-ok';
-
-                    return (
-                      <button
-                        key={product.id}
-                        type="button"
-                        onClick={() => addToCart(product)}
-                        disabled={stock <= 0}
-                        className="df-pos-product-card"
-                      >
-                        <div className="df-pos-product-thumb">
-                          {product.image_url ? (
-                            <img
-                              src={
-                                String(product.image_url).startsWith('http')
-                                  ? product.image_url
-                                  : `${SERVER_URL}${product.image_url}`
-                              }
-                              alt={product.name}
-                              loading="lazy"
-                              onError={(e) => {
-                                e.currentTarget.style.display = 'none';
-                              }}
-                            />
-                          ) : (
-                            <Package size={28} />
-                          )}
-                          <span className={`df-pos-stock-corner df-pos-num ${stockCls}`}>
-                            {stock <= 0 ? 'نفد' : `متاح ${stock}`}
-                          </span>
-                        </div>
-
-                        <div className="df-pos-product-info">
-                          <div className="df-pos-product-name">{product.name}</div>
-                          {product.barcode && (
-                            <div className="df-pos-product-code">{product.barcode}</div>
-                          )}
-                        </div>
-
-                        <div className="df-pos-product-footer">
-                          <div className="df-pos-num">
-                            <span className="df-pos-price">{formatMoney(price)} ج.م</span>
-                            {hasDiscount && (
-                              <span className="df-pos-old-price">
-                                {formatMoney(product.sale_price)}
-                              </span>
-                            )}
-                          </div>
-                          <Plus size={14} color="#0b74de" />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="df-pos-table-wrap">
-                  <table className="df-pos-table">
-                    <thead>
-                      <tr>
-                        <th>الصنف</th>
-                        <th className="df-pos-text-center">الباركود</th>
-                        <th className="df-pos-text-center">السعر</th>
-                        <th className="df-pos-text-center">الرصيد</th>
-                        <th className="df-pos-text-center">إجراء</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredProducts.map((product) => {
-                        const price = getProductPrice(product);
-                        const stock = getProductStock(product);
-                        const stockBadge =
-                          stock <= 0
-                            ? 'df-pos-badge-danger'
-                            : stock <= 5
-                            ? 'df-pos-badge-warning'
-                            : 'df-pos-badge-success';
-
-                        return (
-                          <tr key={product.id} className={stock <= 0 ? 'is-out' : ''}>
-                            <td>
-                              <strong>{product.name}</strong>
-                            </td>
-                            <td className="df-pos-text-center" style={{ fontFamily: 'monospace', color: '#64748b' }}>
-                              {product.barcode || '-'}
-                            </td>
-                            <td className="df-pos-text-center df-pos-num">
-                              <strong style={{ color: '#0b74de' }}>{formatMoney(price)} ج.م</strong>
-                            </td>
-                            <td className="df-pos-text-center df-pos-num">
-                              <span className={`df-pos-badge ${stockBadge}`}>{stock}</span>
-                            </td>
-                            <td className="df-pos-text-center">
-                              <button
-                                type="button"
-                                disabled={stock <= 0}
-                                onClick={() => addToCart(product)}
-                                className="df-pos-btn df-pos-btn-primary df-pos-btn-sm"
-                              >
-                                <Plus size={12} />
-                                إضافة
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* العمود الأيسر: الفاتورة الحالية والدفع */}
-          <aside className="df-pos-panel df-pos-cart-panel">
-            <div className="df-pos-panel-header">
-              <h2 className="df-pos-panel-title">
-                <ShoppingCart size={16} color="#38bdf8" />
-                فاتورة البيع الحالية
-                <span
-                  className="df-pos-badge df-pos-badge-info df-pos-num"
-                  style={{ background: '#0b74de', color: '#fff', borderColor: '#0b74de' }}
-                >
-                  {totalCartUnits}
-                </span>
-              </h2>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCart([])}
-                  style={{
-                    background: 'transparent',
-                    border: 0,
-                    color: '#fca5a5',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  <Trash2 size={13} />
-                  إفراغ السلة
-                </button>
-              )}
-            </div>
-
-            {/* بيانات العميل */}
-            <div className="df-pos-customer-bar">
-              <div className="df-pos-input-wrap">
-                <span className="df-pos-input-icon">
-                  <User size={15} />
-                </span>
-                <input
-                  ref={customerInputRef}
-                  type="text"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="اسم العميل (افتراضي: عميل نقدي)"
-                  className={`df-pos-input df-pos-input-with-icon ${
-                    needsNamedCustomer ? 'is-required' : ''
-                  }`}
-                />
-              </div>
-              {needsNamedCustomer && (
-                <div className="df-pos-field-hint">
-                  <ShieldAlert size={13} />
-                  مطلوب إدخال اسم العميل لتسجيل المبلغ الآجل على حسابه
-                </div>
-              )}
-            </div>
-
-            {/* جدول بنود الفاتورة */}
-            <div className="df-pos-cart-scroll">
-              {cart.length === 0 ? (
-                <div className="df-pos-empty">
-                  <Receipt size={32} />
-                  <span>السلة فارغة — امسح الباركود أو اضغط على صنف لإضافته</span>
-                </div>
-              ) : (
-                <table className="df-pos-table df-pos-table-light">
-                  <thead>
-                    <tr>
-                      <th>الصنف</th>
-                      <th className="df-pos-text-center">الكمية</th>
-                      <th className="df-pos-text-left">الإجمالي</th>
-                      <th style={{ width: 32 }} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cart.map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <div style={{ fontWeight: 700, color: '#1e293b' }}>{item.name}</div>
-                          <div className="df-pos-num" style={{ fontSize: 11, color: '#64748b' }}>
-                            {formatMoney(item.price)} ج.م
-                          </div>
-                        </td>
-                        <td className="df-pos-text-center">
-                          <div className="df-pos-qty-box">
-                            <button
-                              type="button"
-                              className="df-pos-qty-btn"
-                              onClick={() => updateQuantity(item.id, -1)}
-                            >
-                              <Minus size={12} />
-                            </button>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              max={item.stock}
-                              className="df-pos-qty-input df-pos-num"
-                              value={item.quantity}
-                              onChange={(e) => setDirectQuantity(item.id, e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="df-pos-qty-btn"
-                              onClick={() => updateQuantity(item.id, 1)}
-                            >
-                              <Plus size={12} />
-                            </button>
-                          </div>
-                        </td>
-                        <td
-                          className="df-pos-text-left df-pos-num"
-                          style={{ fontWeight: 800, color: '#0b74de' }}
-                        >
-                          {formatMoney(item.price * item.quantity)}
-                        </td>
-                        <td className="df-pos-text-center">
-                          <button
-                            type="button"
-                            className="df-pos-icon-del"
-                            onClick={() => removeFromCart(item.id)}
-                            title="حذف"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {/* ملخص الحساب وطرق الدفع */}
-            <div className="df-pos-checkout-body">
-              <div className="df-pos-two-cols">
-                <div>
-                  <label className="df-pos-label">الخصم (ج.م)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    placeholder="0.00"
-                    className="df-pos-input df-pos-num"
-                  />
-                </div>
-                <div>
-                  <label className="df-pos-label">
-                    {isPartialMode
-                      ? 'المسدد الآن (ج.م)'
-                      : isCreditMode
-                      ? 'المدفوع (آجل)'
-                      : 'المدفوع نقداً'}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    disabled={!isCashMode && !isPartialMode}
-                    value={isCashMode || isPartialMode ? paidAmount : ''}
-                    onChange={(e) => setPaidAmount(e.target.value)}
-                    placeholder={
-                      isCreditMode
-                        ? '0.00 (كامل الفاتورة آجل)'
-                        : isPartialMode
-                        ? 'أدخل الجزء المسدد...'
-                        : isCashMode
-                        ? formatMoney(finalTotal)
-                        : 'مطابق للصافي'
-                    }
-                    className="df-pos-input df-pos-num"
-                  />
-                </div>
-              </div>
-
-              {/* اختصارات سريعة للنقدي */}
-              {isCashMode && finalTotal > 0 && (
-                <div className="df-pos-quick-cash">
-                  <button
-                    type="button"
-                    className="df-pos-chip"
-                    onClick={() => setPaidAmount(String(finalTotal))}
-                  >
-                    مطابق
-                  </button>
-                  {[50, 100, 200, 500].map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className="df-pos-chip df-pos-num"
-                      onClick={() => setPaidAmount(String(val))}
-                    >
-                      {val} ج.م
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* لوحة السداد الجزئي (عند اختيار زر "سداد") */}
-              {isPartialMode && (
-                <div className="df-pos-subbox is-partial">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 11.5, fontWeight: 800, color: '#92400e' }}>
-                      سداد جزء من الفاتورة والباقي آجل
-                    </span>
-                    {finalTotal > 0 && (
-                      <div className="df-pos-quick-cash">
-                        {[25, 50, 75].map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            className="df-pos-chip df-pos-num"
-                            onClick={() =>
-                              setPaidAmount(String(Number(((finalTotal * pct) / 100).toFixed(2))))
-                            }
-                          >
-                            {pct}%
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div>
-                    <label className="df-pos-label" style={{ color: '#92400e' }}>
-                      طريقة استلام الجزء المسدد
-                    </label>
-                    <div className="df-pos-submethods">
-                      {SETTLEMENT_METHODS.map(({ id, label, Icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setPartialMethod(id)}
-                          className={`df-pos-submethod-btn ${partialMethod === id ? 'active' : ''}`}
-                        >
-                          <Icon size={12} />
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* تنبيه عند اختيار البيع بالأجل */}
-              {isCreditMode && (
-                <div className="df-pos-subbox is-credit">
-                  <span style={{ fontSize: 11.5, fontWeight: 800, color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Clock size={14} />
-                    فاتورة آجلة بالكامل — لن يُضاف أي مبلغ للدرج الآن
-                  </span>
-                </div>
-              )}
-
-              {/* أزرار طرق الدفع الستة (بما فيها الأجل وسداد) */}
-              <div>
-                <label className="df-pos-label">طريقة الدفع</label>
-                <div className="df-pos-pay-grid">
-                  {PAYMENT_MODES.map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        setPaymentMode(id);
-                        setPaidAmount('');
-                        if (id !== 'partial') setPartialMethod('cash');
-                      }}
-                      className={`df-pos-pay-btn ${
-                        id === 'credit' ? 'is-credit' : id === 'partial' ? 'is-partial' : ''
-                      } ${paymentMode === id ? 'active' : ''}`}
-                    >
-                      <Icon size={15} />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* صندوق الإجماليات */}
-              <div className="df-pos-totals-box df-pos-num">
-                <div className="df-pos-total-row">
-                  <span>الإجمالي الفرعي</span>
-                  <strong>{formatMoney(subtotal)} ج.م</strong>
-                </div>
-                {discountValue > 0 && (
-                  <div className="df-pos-total-row" style={{ color: '#b45309' }}>
-                    <span>الخصم</span>
-                    <strong>- {formatMoney(discountValue)} ج.م</strong>
-                  </div>
-                )}
-                <div className="df-pos-total-row df-pos-net-row">
-                  <span>الصافي المطلوب</span>
-                  <span className="df-pos-net-val">{formatMoney(finalTotal)} ج.م</span>
-                </div>
-                {isPartialMode && (
-                  <>
-                    <div className="df-pos-total-row" style={{ color: '#15803d', fontWeight: 700 }}>
-                      <span>المسدد الآن ({PAYMENT_LABELS[partialMethod]})</span>
-                      <span>{formatMoney(Number.isFinite(partialPaidNumeric) ? partialPaidNumeric : 0)} ج.م</span>
-                    </div>
-                    <div className="df-pos-total-row df-pos-due-row">
-                      <span>المتبقي (آجل على العميل)</span>
-                      <span>{formatMoney(partialRemaining)} ج.م</span>
-                    </div>
-                  </>
-                )}
-                {isCreditMode && (
-                  <div className="df-pos-total-row df-pos-due-row">
-                    <span>المتبقي (آجل على العميل)</span>
-                    <span>{formatMoney(finalTotal)} ج.م</span>
-                  </div>
-                )}
-                {hasPaidInput && Number(paidAmount) >= finalTotal && (
-                  <div className="df-pos-total-row df-pos-change-row">
-                    <span>الباقي للعميل</span>
-                    <span>{formatMoney(changeDue)} ج.م</span>
-                  </div>
-                )}
-              </div>
-
-              {/* أزرار الحفظ والإغلاق / الطباعة المباشرة */}
-              <div className="df-pos-submit-grid">
-                <button
-                  type="button"
-                  onClick={handleHoldInvoice}
-                  disabled={Boolean(savingAction)}
-                  className="df-pos-btn df-pos-btn-warning"
-                >
-                  <Pause size={15} />
-                  تعليق
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveInvoice(false)}
-                  disabled={Boolean(savingAction) || cart.length === 0}
-                  className="df-pos-btn df-pos-btn-success df-pos-action-lg"
-                  title="حفظ الفاتورة وإغلاقها (F9)"
-                >
-                  {savingAction === 'save' ? (
-                    <>
-                      <RefreshCw size={15} className="df-pos-spin" />
-                      جاري الحفظ...
-                    </>
-                  ) : (
-                    <>
-                      <Save size={15} />
-                      حفظ
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveInvoice(true)}
-                  disabled={Boolean(savingAction) || cart.length === 0}
-                  className="df-pos-btn df-pos-btn-primary df-pos-action-lg"
-                  title="حفظ الفاتورة وإرسالها مباشرة إلى الطابعة الافتراضية (F10)"
-                >
-                  {savingAction === 'print' ? (
-                    <>
-                      <RefreshCw size={15} className="df-pos-spin" />
-                      جاري الطباعة...
-                    </>
-                  ) : (
-                    <>
-                      <Printer size={15} />
-                      طباعة
-                    </>
-                  )}
-                </button>
-              </div>
-              <div className="df-pos-shortcut-hint">
-                اختصارات: F2 البحث • F8 تعليق • F9 حفظ وإغلاق • F10 حفظ وطباعة مباشرة
-              </div>
-            </div>
-          </aside>
-        </div>
+            <CartPanel
+              cart={cart}
+              uniqueItemsCount={uniqueItemsCount}
+              totalCartUnits={totalCartUnits}
+              customerInputRef={customerInputRef}
+              customerName={customerName}
+              onCustomerChange={setCustomerName}
+              needsNamedCustomer={needsNamedCustomer}
+              onClearCart={() => setCart([])}
+              onUpdateQty={updateQuantity}
+              onSetDirectQty={setDirectQuantity}
+              onRemoveItem={removeFromCart}
+              discount={discount}
+              onDiscountChange={setDiscount}
+              discountValue={discountValue}
+              paidAmount={paidAmount}
+              onPaidAmountChange={setPaidAmount}
+              isCashMode={isCashMode}
+              isCreditMode={isCreditMode}
+              isPartialMode={isPartialMode}
+              partialMethod={partialMethod}
+              onPartialMethodChange={setPartialMethod}
+              partialPaidNumeric={partialPaidNumeric}
+              partialRemaining={partialRemaining}
+              hasPaidInput={hasPaidInput}
+              changeDue={changeDue}
+              subtotal={subtotal}
+              finalTotal={finalTotal}
+              savingAction={savingAction}
+              onHold={handleHoldInvoice}
+              onSave={handleSaveInvoice}
+              currency={currency}
+            />
+          </div>
+        </>
       )}
 
-      {/* نافذة إغلاق الوردية (إجبارية عند خطأ 409 أو عادية) */}
+      {/* النوافذ المنبثقة */}
       {closeModalState.isOpen && closeModalState.shift && (
-        <div className="df-pos-overlay">
-          <div className="df-pos-modal">
-            <div className="df-pos-panel-header">
-              <h3 className="df-pos-panel-title">
-                <Lock size={16} color={closeModalState.isForced ? '#fbbf24' : '#f87171'} />
-                {closeModalState.isForced
-                  ? 'توجد وردية مفتوحة بالفعل'
-                  : 'إغلاق الوردية وجرد الدرج'}
-              </h3>
-              {!closeModalState.isForced && (
-                <button
-                  type="button"
-                  className="df-pos-modal-close"
-                  onClick={() =>
-                    setCloseModalState({ isOpen: false, shift: null, isForced: false })
-                  }
-                >
-                  <X size={17} />
-                </button>
-              )}
-            </div>
-
-            <div className="df-pos-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="df-pos-info-box">
-                <div className="df-pos-total-row">
-                  <span>رقم الوردية:</span>
-                  <strong>#{closeModalState.shift.id}</strong>
-                </div>
-                <div className="df-pos-total-row">
-                  <span>الرصيد الافتتاحي:</span>
-                  <strong className="df-pos-num" style={{ color: '#0b74de' }}>
-                    {formatMoney(closeModalState.shift.opening_cash)} ج.م
-                  </strong>
-                </div>
-                <div className="df-pos-total-row">
-                  <span>تاريخ الفتح:</span>
-                  <span>{formatDateTime(closeModalState.shift.opened_at)}</span>
-                </div>
-              </div>
-
-              {heldInvoices.length > 0 && (
-                <div className="df-pos-alert df-pos-alert-warning" style={{ margin: 0 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <ShieldAlert size={15} />
-                    لديك {heldInvoices.length} فواتير معلقة لم تُستكمل بعد.
-                  </span>
-                </div>
-              )}
-
-              {cart.length > 0 && !closeModalState.isForced && (
-                <div className="df-pos-alert df-pos-alert-warning" style={{ margin: 0 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <ShieldAlert size={15} />
-                    توجد أصناف في السلة؛ يُفضل حفظها أو تعليقها قبل الإغلاق.
-                  </span>
-                </div>
-              )}
-
-              <form onSubmit={handleCloseShiftSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div>
-                  <label className="df-pos-label">النقدية الفعلية في الدرج (ج.م)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    required
-                    value={actualCash}
-                    onChange={(e) => setActualCash(e.target.value)}
-                    placeholder="أدخل المبلغ الفعلي بعد عد الدرج..."
-                    className="df-pos-input df-pos-num"
-                    style={{ fontSize: 15, fontWeight: 800 }}
-                  />
-                </div>
-
-                <div>
-                  <label className="df-pos-label">ملاحظات الإغلاق (اختياري)</label>
-                  <input
-                    type="text"
-                    value={closeNotes}
-                    onChange={(e) => setCloseNotes(e.target.value)}
-                    placeholder="سبب العجز أو الزيادة إن وجد..."
-                    className="df-pos-input"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={closingShift}
-                  className="df-pos-btn df-pos-btn-danger df-pos-btn-block"
-                >
-                  {closingShift ? 'جاري الإغلاق والحساب...' : 'إغلاق الوردية وجرد الدرج'}
-                </button>
-
-                {closeModalState.isForced ? (
-                  <button
-                    type="button"
-                    onClick={handleResumePendingShift}
-                    className="df-pos-btn df-pos-btn-success df-pos-btn-block"
-                  >
-                    استكمال العمل على الوردية المفتوحة
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCloseModalState({ isOpen: false, shift: null, isForced: false })
-                    }
-                    className="df-pos-btn df-pos-btn-block"
-                  >
-                    إلغاء والعودة للكاشير
-                  </button>
-                )}
-              </form>
-            </div>
-          </div>
-        </div>
+        <CloseShiftModal
+          shift={closeModalState.shift}
+          isForced={closeModalState.isForced}
+          heldCount={heldInvoices.length}
+          cartCount={cart.length}
+          actualCash={actualCash}
+          onActualCashChange={setActualCash}
+          notes={closeNotes}
+          onNotesChange={setCloseNotes}
+          closing={closingShift}
+          onSubmit={handleCloseShiftSubmit}
+          onResume={handleResumePendingShift}
+          onCancel={() => setCloseModalState({ isOpen: false, shift: null, isForced: false })}
+          currency={currency}
+        />
       )}
 
-      {/* نافذة تقرير إغلاق الوردية */}
       {closeSummary && (
-        <div className="df-pos-overlay">
-          <div className="df-pos-modal">
-            <div className="df-pos-panel-header">
-              <h3 className="df-pos-panel-title">
-                <FileText size={16} color="#38bdf8" />
-                ملخص إغلاق الوردية
-              </h3>
-            </div>
-            <div className="df-pos-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ border: '1px solid #dce3ec', borderRadius: 6, overflow: 'hidden' }}>
-                <table className="df-pos-summary-table df-pos-num">
-                  <tbody>
-                    <tr>
-                      <td>الرصيد الافتتاحي</td>
-                      <td>{formatMoney(closeSummary.opening_cash)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td>مبيعات نقدية (محصَّلة)</td>
-                      <td style={{ color: '#15803d' }}>{formatMoney(closeSummary.cash_sales)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td style={{ color: '#b91c1c' }}>مرتجعات نقدية</td>
-                      <td style={{ color: '#b91c1c' }}>- {formatMoney(closeSummary.cash_returns)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td><strong>النقدية المتوقعة بالدرج</strong></td>
-                      <td><strong>{formatMoney(closeSummary.expected_cash)} ج.م</strong></td>
-                    </tr>
-                    <tr>
-                      <td><strong>النقدية الفعلية المدخلة</strong></td>
-                      <td style={{ color: '#0b74de' }}><strong>{formatMoney(closeSummary.actual_cash)} ج.م</strong></td>
-                    </tr>
-                    <tr>
-                      <td><strong>الفرق (عجز / زيادة)</strong></td>
-                      <td
-                        style={{
-                          fontSize: 14,
-                          color:
-                            Number(closeSummary.difference) < 0
-                              ? '#dc2626'
-                              : Number(closeSummary.difference) > 0
-                              ? '#0b74de'
-                              : '#16a34a',
-                        }}
-                      >
-                        {formatMoney(closeSummary.difference)} ج.م
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>فيزا (محصَّل)</td>
-                      <td>{formatMoney(closeSummary.visa_sales)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td>إنستاباي (محصَّل)</td>
-                      <td>{formatMoney(closeSummary.instapay_sales)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td>محفظة إلكترونية (محصَّل)</td>
-                      <td>{formatMoney(closeSummary.wallet_sales)} ج.م</td>
-                    </tr>
-                    <tr>
-                      <td style={{ color: '#b45309' }}>آجل / متبقي على العملاء</td>
-                      <td style={{ color: '#b45309' }}>{formatMoney(closeSummary.credit_sales)} ج.م</td>
-                    </tr>
-                    <tr className="df-pos-summary-total">
-                      <td>إجمالي المبيعات ({closeSummary.invoice_count ?? 0} فاتورة)</td>
-                      <td>{formatMoney(closeSummary.total_sales)} ج.م</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setCloseSummary(null)}
-                className="df-pos-btn df-pos-btn-primary df-pos-btn-block"
-              >
-                إغلاق التقرير وبدء وردية جديدة
-              </button>
-            </div>
-          </div>
-        </div>
+        <CloseShiftSummaryModal
+          summary={closeSummary}
+          onClose={() => setCloseSummary(null)}
+          currency={currency}
+        />
       )}
 
-      {/* نافذة الفواتير المعلقة */}
       {showHeldModal && (
-        <div className="df-pos-overlay">
-          <div className="df-pos-modal">
-            <div className="df-pos-panel-header">
-              <h3 className="df-pos-panel-title">
-                <Pause size={16} color="#fbbf24" />
-                الفواتير المعلقة ({heldInvoices.length})
-              </h3>
-              <button
-                type="button"
-                className="df-pos-modal-close"
-                onClick={() => setShowHeldModal(false)}
-              >
-                <X size={17} />
-              </button>
-            </div>
-            <div className="df-pos-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {heldInvoices.length === 0 ? (
-                <div className="df-pos-empty">لا توجد فواتير معلقة حالياً.</div>
-              ) : (
-                heldInvoices.map((inv) => (
-                  <div key={inv.id} className="df-pos-held-item">
-                    <div>
-                      <div className="df-pos-num" style={{ fontWeight: 800, color: '#0b74de' }}>
-                        {formatMoney(inv.total)} ج.م
-                      </div>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>
-                        {inv.customerName} | {inv.time} ({inv.items.length} أصناف)
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        onClick={() => restoreHeldInvoice(inv)}
-                        className="df-pos-btn df-pos-btn-success df-pos-btn-sm"
-                      >
-                        استرجاع
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteHeldInvoice(inv.id)}
-                        className="df-pos-btn df-pos-btn-soft-danger df-pos-btn-sm"
-                      >
-                        حذف
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <HeldInvoicesModal
+          heldInvoices={heldInvoices}
+          onRestore={restoreHeldInvoice}
+          onDelete={deleteHeldInvoice}
+          onClose={() => setShowHeldModal(false)}
+          currency={currency}
+        />
       )}
 
-      {/* نافذة آخر الفواتير */}
       {showInvoicesModal && (
-        <div className="df-pos-overlay">
-          <div className="df-pos-modal df-pos-modal-lg">
-            <div className="df-pos-panel-header">
-              <h3 className="df-pos-panel-title">
-                <FileText size={16} color="#38bdf8" />
-                {activeShift ? `فواتير الوردية الحالية #${activeShift.id}` : 'أحدث الفواتير'}
-              </h3>
-              <button
-                type="button"
-                className="df-pos-modal-close"
-                onClick={() => setShowInvoicesModal(false)}
-              >
-                <X size={17} />
-              </button>
-            </div>
-            <div className="df-pos-modal-body">
-              {loadingInvoices ? (
-                <div className="df-pos-empty">
-                  <RefreshCw size={20} className="df-pos-spin" />
-                  <span>جاري تحميل الفواتير...</span>
-                </div>
-              ) : recentInvoices.length === 0 ? (
-                <div className="df-pos-empty">لا توجد فواتير مسجلة بعد.</div>
-              ) : (
-                <div className="df-pos-table-wrap">
-                  <table className="df-pos-table df-pos-table-light">
-                    <thead>
-                      <tr>
-                        <th>رقم الفاتورة</th>
-                        <th>العميل</th>
-                        <th className="df-pos-text-center">السداد</th>
-                        <th className="df-pos-text-center">الحالة</th>
-                        <th className="df-pos-text-center">الإجمالي</th>
-                        <th className="df-pos-text-center">المتبقي</th>
-                        <th className="df-pos-text-center">إجراء</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recentInvoices.map((inv) => {
-                        const statusInfo = INVOICE_STATUS_META[inv.status] || {
-                          text: inv.status,
-                          cls: 'df-pos-badge-muted',
-                        };
-                        const payStatusKey =
-                          inv.payment_status ||
-                          (String(inv.payment_method).toLowerCase() === 'credit'
-                            ? 'UNPAID'
-                            : Number(inv.remaining_amount || 0) > 0
-                            ? 'PARTIAL'
-                            : 'PAID');
-                        const payStatusInfo =
-                          PAYMENT_STATUS_META[payStatusKey] || PAYMENT_STATUS_META.PAID;
-                        const rem = Number(inv.remaining_amount || 0);
-
-                        return (
-                          <tr key={inv.id}>
-                            <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>
-                              <div>{inv.invoice_number || `#${inv.id}`}</div>
-                              <div style={{ fontFamily: 'inherit', fontSize: 10.5, color: '#94a3b8' }}>
-                                {formatDateTime(inv.created_at)}
-                              </div>
-                            </td>
-                            <td>{inv.customer_name || 'عميل نقدي'}</td>
-                            <td className="df-pos-text-center">
-                              <span className={`df-pos-badge ${payStatusInfo.cls}`}>
-                                {payStatusInfo.text}
-                              </span>
-                              <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2 }}>
-                                {PAYMENT_LABELS[String(inv.payment_method).toLowerCase()] ||
-                                  inv.payment_method}
-                              </div>
-                            </td>
-                            <td className="df-pos-text-center">
-                              <span className={`df-pos-badge ${statusInfo.cls}`}>
-                                {statusInfo.text}
-                              </span>
-                            </td>
-                            <td className="df-pos-text-center df-pos-num">
-                              <strong style={{ color: '#0b74de' }}>
-                                {formatMoney(inv.total_amount ?? inv.total)} ج.م
-                              </strong>
-                            </td>
-                            <td className="df-pos-text-center df-pos-num">
-                              {rem > 0 ? (
-                                <strong style={{ color: '#dc2626' }}>{formatMoney(rem)} ج.م</strong>
-                              ) : (
-                                <span style={{ color: '#94a3b8' }}>—</span>
-                              )}
-                            </td>
-                            <td className="df-pos-text-center">
-                              <div style={{ display: 'inline-flex', gap: 5 }}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleReprintFromList(inv.id)}
-                                  className="df-pos-btn df-pos-btn-sm"
-                                  title="طباعة مباشرة على الطابعة الافتراضية"
-                                >
-                                  <Printer size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openReturnForInvoice(inv.invoice_number || inv.id)}
-                                  className="df-pos-btn df-pos-btn-soft-primary df-pos-btn-sm"
-                                >
-                                  <RotateCcw size={12} />
-                                  مرتجع
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <RecentInvoicesModal
+          activeShift={activeShift}
+          invoices={recentInvoices}
+          loading={loadingInvoices}
+          onClose={() => setShowInvoicesModal(false)}
+          onReprint={handleReprintFromList}
+          onOpenReturn={openReturnForInvoice}
+          currency={currency}
+        />
       )}
 
-      {/* مكون المرتجع الجزئي والكلي */}
       <PartialReturnModal
         isOpen={showReturnModal}
         onClose={() => {
@@ -2885,6 +2519,4 @@ const PosPage = () => {
       />
     </div>
   );
-};
-
-export default PosPage;
+}

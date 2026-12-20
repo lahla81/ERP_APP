@@ -1,0 +1,732 @@
+/* ==========================================================================
+   نظام التنسيق الموحد (دفترة ستايل) — ERP System
+   المسار المقترح: frontend/src/styles/daftra.css
+   طريقة التفعيل: استورده مرة واحدة فقط في frontend/src/main.jsx
+     import './styles/daftra.css';
+   ملاحظة: لتغيير ألوان النظام أو الحواف، عدّل المتغيرات في قسم :root فقط.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. متغيرات الألوان والقياسات (Design Tokens)
+   -------------------------------------------------------------------------- */
+:root {
+  /* ألوان الهوية */
+  --df-primary: #0b74de;
+  --df-primary-hover: #085db4;
+  --df-primary-soft: #eaf4ff;
+  --df-primary-border: #bfdbfe;
+
+  --df-navy: #1b2a4a;
+  --df-navy-accent: #38bdf8;
+
+  /* ألوان الحالات */
+  --df-success: #16a34a;
+  --df-success-hover: #15803d;
+  --df-success-soft: #e8f8ee;
+  --df-success-border: #b8e6c9;
+
+  --df-warning: #d97706;
+  --df-warning-text: #b45309;
+  --df-warning-soft: #fff7e6;
+  --df-warning-border: #fcd892;
+
+  --df-danger: #dc2626;
+  --df-danger-hover: #b91c1c;
+  --df-danger-soft: #fef2f2;
+  --df-danger-border: #fecaca;
+
+  /* الخلفيات والحدود والنصوص */
+  --df-bg-page: #eef2f6;
+  --df-bg-surface: #ffffff;
+  --df-bg-subtle: #f4f7fb;
+  --df-bg-hover: #f8fbff;
+
+  --df-border: #dce3ec;
+  --df-border-strong: #cbd5e1;
+  --df-border-light: #edf2f7;
+
+  --df-text: #1e293b;
+  --df-text-secondary: #475569;
+  --df-text-muted: #64748b;
+  --df-text-faint: #94a3b8;
+
+  /* الخطوط والزوايا والظلال */
+  --df-font: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+  --df-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --df-radius-sm: 4px;
+  --df-radius-md: 6px;
+  --df-radius-lg: 8px;
+  --df-radius-pill: 999px;
+
+  --df-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --df-shadow-md: 0 6px 14px rgba(15, 23, 42, 0.08);
+  --df-shadow-modal: 0 22px 45px rgba(15, 23, 42, 0.28);
+}
+
+/* --------------------------------------------------------------------------
+   2. الحاوية العامة والمساعدات الأساسية
+   -------------------------------------------------------------------------- */
+.df-page,
+.df-page *,
+.df-page *::before,
+.df-page *::after {
+  box-sizing: border-box;
+}
+
+.df-page {
+  direction: rtl;
+  font-family: var(--df-font);
+  background: var(--df-bg-page);
+  color: var(--df-text);
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  border-radius: var(--df-radius-md);
+}
+
+/* محاذاة الأرقام المالية في أعمدة مرتبة */
+.df-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* نصوص إنجليزية أو أرقام هواتف وروابط داخل صفحة عربية */
+.df-ltr {
+  direction: ltr;
+  text-align: left;
+}
+
+.df-text-center {
+  text-align: center !important;
+}
+
+.df-text-left {
+  text-align: left !important;
+}
+
+.df-text-right {
+  text-align: right !important;
+}
+
+.df-mono {
+  font-family: var(--df-font-mono);
+}
+
+/* حركة الدوران لأيقونات التحميل */
+.df-spin {
+  animation: dfSpin 0.9s linear infinite;
+}
+
+@keyframes dfSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. الشريط العلوي للصفحة (Topbar / Page Header)
+   -------------------------------------------------------------------------- */
+.df-topbar {
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border);
+  border-top: 3px solid var(--df-primary);
+  border-radius: var(--df-radius-lg);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--df-shadow-sm);
+}
+
+.df-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.df-topbar-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--df-radius-lg);
+  background: var(--df-navy);
+  color: var(--df-navy-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.df-topbar-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--df-navy);
+}
+
+.df-topbar-subtitle {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--df-text-muted);
+}
+
+.df-topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   4. بطاقات الإحصاءات السريعة (Stat Cards)
+   -------------------------------------------------------------------------- */
+.df-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.df-stat-card {
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border);
+  border-right: 4px solid var(--df-primary);
+  border-radius: 7px;
+  padding: 10px 14px;
+  box-shadow: var(--df-shadow-sm);
+}
+
+.df-stat-card.is-navy {
+  border-right-color: var(--df-navy);
+}
+
+.df-stat-card.is-success {
+  border-right-color: var(--df-success);
+}
+
+.df-stat-card.is-warning {
+  border-right-color: var(--df-warning);
+}
+
+.df-stat-card.is-danger {
+  border-right-color: var(--df-danger);
+}
+
+.df-stat-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--df-text-muted);
+}
+
+.df-stat-value {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--df-navy);
+  margin-top: 2px;
+}
+
+.df-stat-card.is-success .df-stat-value {
+  color: var(--df-success-hover);
+}
+
+.df-stat-card.is-danger .df-stat-value {
+  color: var(--df-danger-hover);
+}
+
+/* --------------------------------------------------------------------------
+   5. اللوحات والبطاقات الرئيسية (Panels)
+   -------------------------------------------------------------------------- */
+.df-panel {
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-lg);
+  overflow: hidden;
+  margin-bottom: 12px;
+  box-shadow: var(--df-shadow-sm);
+}
+
+.df-panel-header {
+  background: var(--df-navy);
+  color: #ffffff;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.df-panel-header.is-light {
+  background: var(--df-bg-subtle);
+  color: var(--df-navy);
+  border-bottom: 1px solid var(--df-border);
+}
+
+.df-panel-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.df-panel-body {
+  padding: 14px;
+}
+
+/* --------------------------------------------------------------------------
+   6. الأزرار (Buttons)
+   -------------------------------------------------------------------------- */
+.df-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--df-radius-md);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: var(--df-text);
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.df-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: var(--df-border-strong);
+}
+
+.df-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.df-btn-primary {
+  background: var(--df-primary);
+  border-color: var(--df-primary);
+  color: #ffffff;
+}
+
+.df-btn-primary:hover:not(:disabled) {
+  background: var(--df-primary-hover);
+  border-color: var(--df-primary-hover);
+}
+
+.df-btn-soft-primary {
+  background: var(--df-primary-soft);
+  border-color: var(--df-primary-border);
+  color: var(--df-primary);
+}
+
+.df-btn-soft-primary:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.df-btn-success {
+  background: var(--df-success);
+  border-color: var(--df-success);
+  color: #ffffff;
+}
+
+.df-btn-success:hover:not(:disabled) {
+  background: var(--df-success-hover);
+  border-color: var(--df-success-hover);
+}
+
+.df-btn-warning {
+  background: var(--df-warning-soft);
+  border-color: var(--df-warning-border);
+  color: #92400e;
+}
+
+.df-btn-warning:hover:not(:disabled) {
+  background: #fef0cd;
+}
+
+.df-btn-danger {
+  background: var(--df-danger);
+  border-color: var(--df-danger);
+  color: #ffffff;
+}
+
+.df-btn-danger:hover:not(:disabled) {
+  background: var(--df-danger-hover);
+  border-color: var(--df-danger-hover);
+}
+
+.df-btn-soft-danger {
+  background: var(--df-danger-soft);
+  border-color: var(--df-danger-border);
+  color: var(--df-danger-hover);
+}
+
+.df-btn-soft-danger:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.df-btn-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.df-btn-block {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+/* --------------------------------------------------------------------------
+   7. حقول الإدخال والنماذج (Forms & Inputs)
+   -------------------------------------------------------------------------- */
+.df-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.df-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.df-required {
+  color: var(--df-danger);
+}
+
+.df-input,
+.df-select,
+.df-textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--df-border-strong);
+  border-radius: var(--df-radius-md);
+  background: var(--df-bg-surface);
+  color: var(--df-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.df-input:focus,
+.df-select:focus,
+.df-textarea:focus {
+  border-color: var(--df-primary);
+  box-shadow: 0 0 0 3px rgba(11, 116, 222, 0.12);
+}
+
+.df-input:disabled,
+.df-select:disabled,
+.df-textarea:disabled {
+  background: #f1f5f9;
+  color: var(--df-text-faint);
+  cursor: not-allowed;
+}
+
+.df-textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+
+/* حقل مع أيقونة بحث أو باركود داخلية */
+.df-input-wrap {
+  position: relative;
+  flex: 1;
+}
+
+.df-input-icon {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--df-text-faint);
+  pointer-events: none;
+  display: flex;
+}
+
+.df-input-with-icon {
+  padding-right: 34px;
+}
+
+.df-hint {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--df-text-muted);
+}
+
+.df-hint.is-danger {
+  color: var(--df-danger);
+  font-weight: 700;
+}
+
+.df-hint.is-warning {
+  color: var(--df-warning-text);
+  font-weight: 700;
+}
+
+.df-hint.is-success {
+  color: var(--df-success-hover);
+}
+
+/* --------------------------------------------------------------------------
+   8. الشارات (Badges & Pills)
+   -------------------------------------------------------------------------- */
+.df-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--df-radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.df-badge-success {
+  background: var(--df-success-soft);
+  color: var(--df-success-hover);
+  border-color: var(--df-success-border);
+}
+
+.df-badge-warning {
+  background: var(--df-warning-soft);
+  color: var(--df-warning-text);
+  border-color: var(--df-warning-border);
+}
+
+.df-badge-danger {
+  background: var(--df-danger-soft);
+  color: var(--df-danger-hover);
+  border-color: var(--df-danger-border);
+}
+
+.df-badge-info {
+  background: var(--df-primary-soft);
+  color: var(--df-primary);
+  border-color: var(--df-primary-border);
+}
+
+.df-badge-muted {
+  background: #f1f5f9;
+  color: var(--df-text-secondary);
+  border-color: var(--df-border);
+}
+
+.df-barcode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--df-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-sm);
+  padding: 1px 6px;
+}
+
+/* --------------------------------------------------------------------------
+   9. رسائل التنبيه (Alerts)
+   -------------------------------------------------------------------------- */
+.df-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--df-radius-md);
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.df-alert-success {
+  background: var(--df-success-soft);
+  border-color: var(--df-success-border);
+  color: var(--df-success-hover);
+}
+
+.df-alert-error {
+  background: var(--df-danger-soft);
+  border-color: var(--df-danger-border);
+  color: var(--df-danger-hover);
+}
+
+.df-alert-warning {
+  background: var(--df-warning-soft);
+  border-color: var(--df-warning-border);
+  color: #92400e;
+}
+
+.df-alert-info {
+  background: var(--df-primary-soft);
+  border-color: var(--df-primary-border);
+  color: var(--df-primary-hover);
+}
+
+.df-alert-close {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  opacity: 0.75;
+}
+
+.df-alert-close:hover {
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   10. الجداول (Tables)
+   -------------------------------------------------------------------------- */
+.df-table-wrap {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  overflow: auto;
+}
+
+.df-table-scroll {
+  max-height: 430px;
+}
+
+.df-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: right;
+}
+
+.df-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--df-navy);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.df-table-light thead th {
+  background: var(--df-bg-subtle);
+  color: #334155;
+  border-bottom: 1px solid var(--df-border);
+}
+
+.df-table tbody td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--df-border-light);
+  vertical-align: middle;
+}
+
+.df-table tbody tr:hover {
+  background: var(--df-bg-hover);
+}
+
+.df-table tbody tr.is-clickable {
+  cursor: pointer;
+}
+
+/* --------------------------------------------------------------------------
+   11. النوافذ المنبثقة (Modals)
+   -------------------------------------------------------------------------- */
+.df-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  direction: rtl;
+  font-family: var(--df-font);
+  background: rgba(15, 23, 42, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.df-modal {
+  width: 100%;
+  max-width: 480px;
+  max-height: 88vh;
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border);
+  border-top: 3px solid var(--df-primary);
+  border-radius: var(--df-radius-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--df-shadow-modal);
+}
+
+.df-modal-lg {
+  max-width: 840px;
+}
+
+.df-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.df-modal-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--df-border);
+  background: #f8fafc;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.df-modal-close {
+  background: transparent;
+  border: 0;
+  color: var(--df-border-strong);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--df-radius-sm);
+  display: inline-flex;
+}
+
+.df-modal-close:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* --------------------------------------------------------------------------
+   12. حالات الفراغ والتحميل (Empty State)
+   -------------------------------------------------------------------------- */
+.df-empty {
+  padding: 30px 16px;
+  text-align: center;
+  color: var(--df-text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}

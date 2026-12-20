@@ -3,6 +3,11 @@ const crypto = require('crypto');
 const router = express.Router();
 const pool = require('../config/db');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const {
+  formatDateOnly,
+  deductFromOldestBatches,
+  restoreBatchesForSaleReturn,
+} = require('../utils/batches');
 
 const ALLOWED_PAYMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet', 'credit'];
 const ALLOWED_SETTLEMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
@@ -782,8 +787,16 @@ router.post('/sales', async (req, res) => {
     const invoice = invoiceRes.rows[0];
     const insertedItems = [];
 
-    // 5. حفظ البنود + خصم المخزون + تسجيل حركة المخزون
+    // 5. حفظ البنود + الخصم التلقائي من التشغيلة الأقدم / الأقرب انتهاءً (FEFO -> FIFO) + تسجيل حركة المخزون
     for (const item of preparedItems) {
+      const { allocations, weighted_unit_cost } = await deductFromOldestBatches(
+        client,
+        item.product_id,
+        item.quantity
+      );
+
+      const effectiveCost = weighted_unit_cost > 0 ? weighted_unit_cost : item.cost_price;
+
       const itemRes = await client.query(
         `INSERT INTO sales_items (
            invoice_id, product_id, product_name, quantity,
@@ -797,18 +810,28 @@ router.post('/sales', async (req, res) => {
           item.product_name,
           item.quantity,
           item.unit_price,
-          item.cost_price,
+          effectiveCost,
           item.subtotal,
         ]
       );
-      insertedItems.push(itemRes.rows[0]);
+      const savedSaleItem = itemRes.rows[0];
+      insertedItems.push(savedSaleItem);
 
-      await client.query(
-        `UPDATE products
-         SET stock_qty = stock_qty - $1
-         WHERE id = $2`,
-        [item.quantity, item.product_id]
-      );
+      // ربط بند الفاتورة بالتشغيلات التي تم الخصم منها فعلياً لضمان دقة المرتجع
+      for (const alloc of allocations) {
+        await client.query(
+          `INSERT INTO sales_item_batches (sale_item_id, batch_id, quantity, returned_quantity)
+           VALUES ($1, $2, $3, 0)`,
+          [savedSaleItem.id, alloc.batch_id, alloc.quantity]
+        );
+      }
+
+      const batchNote = allocations
+        .map((a) => {
+          const expStr = formatDateOnly(a.expiry_date);
+          return `تشغيلة #${a.batch_id} (×${a.quantity}${expStr ? ` / صلاحية: ${expStr}` : ''})`;
+        })
+        .join('، ');
 
       await client.query(
         `INSERT INTO stock_movements (
@@ -819,7 +842,7 @@ router.post('/sales', async (req, res) => {
           item.product_id,
           -item.quantity,
           invoice.id,
-          `فاتورة بيع رقم ${invoice.invoice_number}`,
+          `فاتورة بيع رقم ${invoice.invoice_number} | ${batchNote}`,
           userId,
         ]
       );
@@ -846,7 +869,11 @@ router.post('/sales', async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('CREATE SALE ERROR:', err);
-    res.status(500).json({ message: 'حدث خطأ أثناء حفظ الفاتورة', error: err.message });
+    const status = err.status || 500;
+    res.status(status).json({
+      message: status === 400 ? err.message : 'حدث خطأ أثناء حفظ الفاتورة',
+      error: err.message,
+    });
   } finally {
     client.release();
   }
@@ -958,12 +985,8 @@ router.post('/sales/:id/return-items', async (req, res) => {
         [qty, saleItem.id]
       );
 
-      await client.query(
-        `UPDATE products
-         SET stock_qty = stock_qty + $1
-         WHERE id = $2`,
-        [qty, saleItem.product_id]
-      );
+      // إعادة الكمية المرتجعة لنفس التشغيلات التي خُصمت منها الفاتورة الأصلية (ويزامن products تلقائياً)
+      await restoreBatchesForSaleReturn(client, saleItem, qty);
 
       await client.query(
         `INSERT INTO stock_movements (
@@ -1024,7 +1047,11 @@ router.post('/sales/:id/return-items', async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('RETURN ITEMS ERROR:', err);
-    res.status(500).json({ message: 'حدث خطأ أثناء تنفيذ المرتجع', error: err.message });
+    const status = err.status || 500;
+    res.status(status).json({
+      message: status === 400 ? err.message : 'حدث خطأ أثناء تنفيذ المرتجع',
+      error: err.message,
+    });
   } finally {
     client.release();
   }
