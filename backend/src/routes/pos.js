@@ -76,6 +76,12 @@ const getEffectivePrice = (product) => {
 // توحيد حقول الفاتورة المرجعة للواجهة الأمامية
 const formatInvoiceRow = (inv) => ({
   ...inv,
+  delivery_fee: Number(inv.delivery_fee || 0),
+  delivery_paid_from_drawer: Boolean(inv.delivery_paid_from_drawer),
+  extra_charge_name: String(inv.extra_charge_name || ''),
+  extra_charge_rate: Number(inv.extra_charge_rate || 0),
+  extra_charge_value: Number(inv.extra_charge_value || 0),
+  extra_charge_amount: Number(inv.extra_charge_amount || 0),
   total: Number(inv.total_amount || 0),
   paid_amount: Number(inv.paid_amount ?? inv.total_amount ?? 0),
   remaining_amount: Number(inv.remaining_amount || 0),
@@ -300,6 +306,8 @@ router.post('/shifts/:id/close', async (req, res) => {
            THEN GREATEST(0, COALESCE(paid_amount, total_amount) - COALESCE(change_amount, 0))
            ELSE 0 END), 0) AS wallet_sales,
          COALESCE(SUM(COALESCE(remaining_amount, 0)), 0) AS credit_sales,
+         COALESCE(SUM(CASE WHEN COALESCE(delivery_paid_from_drawer, FALSE) = TRUE
+           THEN COALESCE(delivery_fee, 0) ELSE 0 END), 0) AS delivery_cash_paid,
          COALESCE(SUM(total_amount), 0) AS total_sales,
          COUNT(*) AS invoice_count
        FROM sales_invoices
@@ -338,9 +346,10 @@ router.post('/shifts/:id/close', async (req, res) => {
     const openingCash = Number(shift.opening_cash || 0);
     const cashSales = Number(summary.cash_sales || 0);
     const cashReturns = Number(cashReturnsRes.rows[0]?.cash_returns || 0);
+    const deliveryCashPaid = Number(summary.delivery_cash_paid || 0);
     const creditSales = Number(summary.credit_sales || 0);
 
-    const expectedCash = Number((openingCash + cashSales - cashReturns).toFixed(2));
+    const expectedCash = Number((openingCash + cashSales - cashReturns - deliveryCashPaid).toFixed(2));
     const roundedActualCash = Number(actualCash.toFixed(2));
     const difference = Number((roundedActualCash - expectedCash).toFixed(2));
 
@@ -365,7 +374,7 @@ router.post('/shifts/:id/close', async (req, res) => {
     await safeAudit(
       userId,
       'CLOSE_SHIFT',
-      `إغلاق وردية #${shiftId} | المتوقع: ${expectedCash.toFixed(2)} | الفعلي: ${roundedActualCash.toFixed(2)} | الفرق: ${difference.toFixed(2)} | آجل: ${creditSales.toFixed(2)}`
+      `إغلاق وردية #${shiftId} | المتوقع: ${expectedCash.toFixed(2)} | الفعلي: ${roundedActualCash.toFixed(2)} | الفرق: ${difference.toFixed(2)} | توصيل من الدرج: ${deliveryCashPaid.toFixed(2)} | آجل: ${creditSales.toFixed(2)}`
     );
 
     res.json({
@@ -375,6 +384,7 @@ router.post('/shifts/:id/close', async (req, res) => {
         opening_cash: openingCash,
         cash_sales: cashSales,
         cash_returns: Number(cashReturns.toFixed(2)),
+        delivery_cash_paid: Number(deliveryCashPaid.toFixed(2)),
         expected_cash: expectedCash,
         actual_cash: roundedActualCash,
         difference,
@@ -547,6 +557,12 @@ router.post('/sales', async (req, res) => {
     customer_name = 'عميل نقدي',
     items = [],
     discount = 0,
+    delivery_fee = 0,
+    delivery_paid_from_drawer = false,
+    extra_charge_name = '',
+    extra_charge_rate = 0,
+    extra_charge_value = 0,
+    extra_charge_amount,
     payment_method = 'cash',
     paid_amount,
     is_partial = false,
@@ -590,6 +606,23 @@ router.post('/sales', async (req, res) => {
   if (!Number.isFinite(discountAmount) || discountAmount < 0) {
     return res.status(400).json({ message: 'قيمة الخصم غير صالحة' });
   }
+
+  const deliveryFeeRaw = delivery_fee === '' || delivery_fee === null ? 0 : Number(delivery_fee);
+  if (!Number.isFinite(deliveryFeeRaw) || deliveryFeeRaw < 0) {
+    return res.status(400).json({ message: 'قيمة مصاريف التوصيل غير صالحة' });
+  }
+  const deliveryFeeAmount = Number(deliveryFeeRaw.toFixed(2));
+  const deliveryPaidDrawer = deliveryFeeAmount > 0 ? Boolean(delivery_paid_from_drawer) : false;
+
+  const extraRateRaw =
+    extra_charge_rate === '' || extra_charge_rate === null ? 0 : Number(extra_charge_rate);
+  const extraValRaw =
+    extra_charge_value === '' || extra_charge_value === null ? 0 : Number(extra_charge_value);
+  if (!Number.isFinite(extraRateRaw) || extraRateRaw < 0 || !Number.isFinite(extraValRaw) || extraValRaw < 0) {
+    return res.status(400).json({ message: 'نسبة أو قيمة الإضافة غير صالحة' });
+  }
+  const extraRateAmount = Number(extraRateRaw.toFixed(2));
+  const extraValAmount = Number(extraValRaw.toFixed(2));
 
   // تجميع الكميات حسب product_id لمنع تجاوز المخزون عند تكرار الصنف داخل نفس الطلب
   const aggregatedQty = new Map();
@@ -693,7 +726,16 @@ router.post('/sales', async (req, res) => {
       return res.status(400).json({ message: 'قيمة الخصم لا يمكن أن تتجاوز إجمالي الفاتورة' });
     }
 
-    const totalAmount = Number((subtotal - discountAmount).toFixed(2));
+    const baseAfterDiscount = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+    const computedExtraAmount = Number(
+      (extraValAmount + (baseAfterDiscount * extraRateAmount) / 100).toFixed(2)
+    );
+    const extraChargeFinal = computedExtraAmount;
+    const extraChargeTitle =
+      extraChargeFinal > 0 ? (String(extra_charge_name || '').trim().slice(0, 100) || 'إضافة') : '';
+    const totalAmount = Number(
+      (baseAfterDiscount + deliveryFeeAmount + extraChargeFinal).toFixed(2)
+    );
 
     // 3. احتساب المسدد والمتبقي والباقي وحالة السداد
     let effectivePaid = totalAmount;
@@ -762,11 +804,12 @@ router.post('/sales', async (req, res) => {
     const invoiceRes = await client.query(
       `INSERT INTO sales_invoices (
          invoice_number, shift_id, user_id, customer_name,
-         subtotal, discount, total_amount, payment_method,
-         paid_amount, remaining_amount, change_amount, payment_status,
-         status, created_at
+         subtotal, discount, delivery_fee, delivery_paid_from_drawer,
+         extra_charge_name, extra_charge_rate, extra_charge_value, extra_charge_amount,
+         total_amount, payment_method, paid_amount, remaining_amount,
+         change_amount, payment_status, status, created_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'COMPLETED', NOW())
        RETURNING *`,
       [
         invoiceNumber,
@@ -775,6 +818,12 @@ router.post('/sales', async (req, res) => {
         finalCustomerName,
         subtotal,
         Number(discountAmount.toFixed(2)),
+        deliveryFeeAmount,
+        deliveryPaidDrawer,
+        extraChargeTitle,
+        extraRateAmount,
+        extraValAmount,
+        extraChargeFinal,
         totalAmount,
         storedPaymentMethod,
         effectivePaid,
@@ -852,7 +901,7 @@ router.post('/sales', async (req, res) => {
     await safeAudit(
       userId,
       'CREATE_SALE',
-      `فاتورة بيع ${invoice.invoice_number} (${storedPaymentMethod}/${paymentStatus}) للعميل ${finalCustomerName} | الإجمالي: ${totalAmount.toFixed(2)} | المسدد: ${effectivePaid.toFixed(2)} | المتبقي: ${remainingAmount.toFixed(2)}`
+      `فاتورة بيع ${invoice.invoice_number} (${storedPaymentMethod}/${paymentStatus}) للعميل ${finalCustomerName} | الإجمالي: ${totalAmount.toFixed(2)} | توصيل: ${deliveryFeeAmount.toFixed(2)}${deliveryPaidDrawer ? ' (من الدرج)' : ''} | إضافة: ${extraChargeFinal.toFixed(2)} (${extraChargeTitle || '-'}) | المسدد: ${effectivePaid.toFixed(2)} | المتبقي: ${remainingAmount.toFixed(2)}`
     );
 
     res.status(201).json({

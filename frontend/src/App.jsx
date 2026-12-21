@@ -4,7 +4,6 @@ import {
   ShoppingBag,
   Users,
   LogOut,
-  LayoutDashboard,
   TrendingUp,
   ShoppingCart,
   RotateCcw,
@@ -21,10 +20,13 @@ import {
   ClipboardCheck,
   ClipboardList,
   Clock,
-  ArrowRight,
   Banknote,
   ShieldCheck,
   Building2,
+  Settings,
+  SlidersHorizontal,
+  Scale,
+  LineChart,
   X,
 } from 'lucide-react';
 import { api, clearAuthSession, UNAUTHORIZED_EVENT } from './api/client';
@@ -35,101 +37,12 @@ import ReplenishmentPage from './pages/ReplenishmentPage';
 import PosPage from './pages/PosPage';
 import PurchaseReturnsPage from './pages/PurchaseReturnsPage';
 import CompanySettingsPage from './pages/CompanySettingsPage';
-
+import CustomersPage from './pages/CustomersPage';
 /* --------------------------------------------------------------------------
-   1. تنسيقات خاصة بلوحة التحكم والقائمة الجانبية فقط
+   1. تنسيقات خاصة بالقائمة الجانبية وشاشات الانتظار فقط
       (باقي الأزرار والجداول والبطاقات والتنبيهات تأتي من styles/daftra.css)
    -------------------------------------------------------------------------- */
-const DASHBOARD_STYLES = `
-.df-dash-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-}
-.df-dash-grid.is-compact {
-  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-}
-.df-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  min-height: 92px;
-  padding: 13px 14px;
-  border-radius: var(--df-radius-lg);
-  border: 1px solid var(--df-border);
-  border-right: 4px solid var(--df-primary);
-  background: var(--df-bg-surface);
-  color: var(--df-text);
-  font-family: inherit;
-  text-align: right;
-  cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
-}
-.df-tile:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--df-shadow-md);
-  background: var(--df-bg-hover);
-}
-.df-tile.tone-success { border-right-color: var(--df-success); }
-.df-tile.tone-danger  { border-right-color: var(--df-danger); }
-.df-tile.tone-warning { border-right-color: var(--df-warning); }
-.df-tile.tone-navy    { border-right-color: var(--df-navy); }
-
-.df-tile-top {
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-.df-tile-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: var(--df-primary-soft);
-  color: var(--df-primary);
-}
-.tone-success .df-tile-icon { background: var(--df-success-soft); color: var(--df-success); }
-.tone-danger  .df-tile-icon { background: var(--df-danger-soft);  color: var(--df-danger); }
-.tone-warning .df-tile-icon { background: var(--df-warning-soft); color: var(--df-warning-text); }
-.tone-navy    .df-tile-icon { background: #e9edf4; color: var(--df-navy); }
-
-.df-tile-title {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: var(--df-navy);
-  line-height: 1.3;
-}
-.df-tile-desc {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--df-text-muted);
-  margin-top: 2px;
-}
-.df-tile-dashed {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 92px;
-  padding: 13px 14px;
-  border-radius: var(--df-radius-lg);
-  border: 1.5px dashed var(--df-border-strong);
-  background: #f8fafc;
-  color: var(--df-text-muted);
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-}
-
+const SIDEBAR_STYLES = `
 .df-stub-card { max-width: 780px; }
 .df-stub-list {
   margin: 0;
@@ -140,7 +53,6 @@ const DASHBOARD_STYLES = `
   flex-direction: column;
   gap: 6px;
 }
-
 .df-nav-parent { justify-content: space-between; width: 100%; }
 .df-nav-parent-label { display: inline-flex; align-items: center; gap: 8px; }
 .df-nav-sub {
@@ -169,9 +81,8 @@ const PLACEHOLDER_MODULES = {
   'new-order': {
     title: 'طلبية جديدة',
     subtitle: 'تسجيل طلبية جديدة (طلب عميل أو أمر توريد) ومتابعة تجهيزها قبل تحويلها لفاتورة',
-    category: 'إصدار حركة جديدة',
+    category: 'ابدأ فاتورة',
     Icon: ClipboardList,
-    tone: 'primary',
     points: [
       'إضافة أصناف الطلبية وتحديد الكميات والأسعار والملاحظات',
       'ربط الطلبية بعميل (توصيل / استلام من المحل) أو بمورد (أمر توريد)',
@@ -179,11 +90,10 @@ const PLACEHOLDER_MODULES = {
     ],
   },
   'sales-return-new': {
-    title: 'فاتورة مرتجع بيع',
+    title: 'مرتجع بيع',
     subtitle: 'إنشاء فاتورة مرتجع بيع جديدة واسترداد الأصناف للمخزون وحساب العميل',
-    category: 'إصدار حركة جديدة',
+    category: 'ابدأ فاتورة',
     Icon: Undo2,
-    tone: 'warning',
     points: [
       'اختيار فاتورة بيع سابقة أو إضافة الأصناف المرتجعة مباشرة',
       'إرجاع الكميات تلقائياً للمخزون وتسجيل الحركة في كارت الصنف',
@@ -192,11 +102,10 @@ const PLACEHOLDER_MODULES = {
     shortcut: { tab: 'pos', label: 'الانتقال مؤقتاً إلى فاتورة بيع (للمرتجع السريع)' },
   },
   'cash-in': {
-    title: 'توريد مبلغ للمحل (سند قبض)',
+    title: 'توريد مبلغ (سند قبض)',
     subtitle: 'تسجيل مبلغ وارد للخزينة من حساب عميل أو مورد',
-    category: 'حركة نقدية',
+    category: 'ابدأ فاتورة',
     Icon: ArrowDownCircle,
-    tone: 'success',
     points: [
       'تحديد نوع الحساب (عميل أو مورد) ثم اختيار الحساب المطلوب',
       'تحديد الخزينة المستلمة وطريقة التحصيل والتاريخ والملاحظات',
@@ -206,122 +115,212 @@ const PLACEHOLDER_MODULES = {
   'cash-out': {
     title: 'صرف مبلغ (سند صرف)',
     subtitle: 'تسجيل مبلغ منصرف من الخزينة لحساب مورد أو عميل',
-    category: 'حركة نقدية',
+    category: 'ابدأ فاتورة',
     Icon: ArrowUpCircle,
-    tone: 'danger',
     points: [
       'تحديد نوع الحساب (مورد أو عميل) ثم اختيار الحساب المصروف له',
       'تحديد الخزينة المصروف منها وتاريخ وسبب الصرف',
       'خصم المبلغ تلقائياً من رصيد الخزينة وتسجيله في كشف الحساب',
     ],
   },
-  'purchase-invoices': {
-    title: 'فواتير المشتريات',
-    subtitle: 'عرض والبحث في فواتير المشتريات المسجلة في تاريخ معين أو خلال فترة',
-    category: 'الفواتير والسجلات',
-    Icon: FileText,
-    tone: 'primary',
-    points: [
-      'تصفية فواتير المشتريات حسب تاريخ معين أو فترة (من / إلى)',
-      'تصفية حسب المورد أو رقم الفاتورة أو المستخدم',
-      'عرض تفاصيل أصناف كل فاتورة مع إمكانية الطباعة',
-    ],
-    shortcut: { tab: 'purchases', label: 'فتح شاشة المشتريات الحالية' },
-  },
   'sales-invoices': {
     title: 'فواتير البيع',
-    subtitle: 'عرض والبحث في فواتير البيع المسجلة في تاريخ معين أو خلال فترة',
-    category: 'الفواتير والسجلات',
+    subtitle: 'عرض والبحث في فواتير البيع المسجلة خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
     Icon: Receipt,
-    tone: 'primary',
     points: [
-      'تصفية فواتير البيع حسب تاريخ معين أو وردية أو كاشير',
+      'تصفية فواتير البيع حسب الفترة (من تاريخ / إلى تاريخ) أو وردية أو كاشير',
       'تصفية حسب العميل أو طريقة الدفع أو حالة الفاتورة',
       'استعراض البنود وإعادة طباعة الإيصال أو فتح مرتجع',
     ],
     shortcut: { tab: 'pos', label: 'فتح شاشة فاتورة البيع الحالية' },
   },
-  'sales-returns-list': {
-    title: 'فواتير مرتجع البيع',
-    subtitle: 'عرض سجل فواتير مرتجع البيع في تاريخ معين أو خلال فترة',
-    category: 'الفواتير والسجلات',
-    Icon: Undo2,
-    tone: 'warning',
+  'purchase-invoices': {
+    title: 'فواتير الشراء',
+    subtitle: 'عرض والبحث في فواتير المشتريات المسجلة خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
+    Icon: FileText,
     points: [
-      'تصفية المرتجعات حسب تاريخ معين أو رقم الفاتورة الأصلية',
+      'تصفية فواتير المشتريات حسب الفترة (من تاريخ / إلى تاريخ)',
+      'تصفية حسب المورد أو رقم الفاتورة أو المستخدم',
+      'عرض تفاصيل أصناف كل فاتورة مع إمكانية الطباعة',
+    ],
+    shortcut: { tab: 'purchases', label: 'فتح شاشة فاتورة الشراء الحالية' },
+  },
+  'payments-list': {
+    title: 'المبالغ المصروفة',
+    subtitle: 'عرض سجل سندات الصرف والمبالغ الخارجة من المحل خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
+    Icon: ArrowUpCircle,
+    points: [
+      'تصفية المبالغ المصروفة حسب الفترة (من تاريخ / إلى تاريخ)',
+      'تصفية حسب الخزينة أو الحساب (مورد / عميل)',
+      'عرض إجمالي المصروفات وتفاصيل كل سند صرف',
+    ],
+  },
+  'receipts-list': {
+    title: 'المبالغ المقبوضة',
+    subtitle: 'عرض سجل سندات القبض والمبالغ الموردة للمحل خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
+    Icon: ArrowDownCircle,
+    points: [
+      'تصفية المبالغ المقبوضة حسب الفترة (من تاريخ / إلى تاريخ)',
+      'تصفية حسب الخزينة أو الحساب (عميل / مورد)',
+      'عرض إجمالي المقبوضات وتفاصيل كل سند قبض',
+    ],
+  },
+  'sales-returns-list': {
+    title: 'مرتجعات البيع',
+    subtitle: 'عرض سجل فواتير مرتجع البيع خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
+    Icon: Undo2,
+    points: [
+      'تصفية المرتجعات حسب الفترة (من تاريخ / إلى تاريخ) أو رقم الفاتورة الأصلية',
       'عرض الأصناف المرتجعة وقيمة الرد وطريقة الاسترداد',
       'حساب إجمالي مرتجعات البيع خلال الفترة المختارة',
     ],
   },
   'purchase-returns-list': {
-    title: 'مرتجع الشراء (السجل)',
-    subtitle: 'عرض فواتير وإشعارات مرتجع الشراء في تاريخ معين أو خلال فترة',
-    category: 'الفواتير والسجلات',
+    title: 'مرتجعات الشراء',
+    subtitle: 'عرض فواتير وإشعارات مرتجع الشراء خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
     Icon: RotateCcw,
-    tone: 'danger',
     points: [
-      'تصفية إشعارات مرتجع الشراء حسب تاريخ معين أو مورد',
+      'تصفية إشعارات مرتجع الشراء حسب الفترة (من تاريخ / إلى تاريخ) أو المورد',
       'عرض تفاصيل الأصناف المرتجعة والسبب وقيمة الإشعار',
       'إعادة طباعة إشعار المرتجع وتصديره',
     ],
     shortcut: { tab: 'purchase-returns', label: 'فتح شاشة مرتجع الشراء الحالية' },
   },
-  'receipts-list': {
-    title: 'المبالغ المقبوضة',
-    subtitle: 'عرض سجل سندات القبض والمبالغ الموردة للمحل في تاريخ معين',
-    category: 'الفواتير والسجلات',
-    Icon: ArrowDownCircle,
-    tone: 'success',
+  'orders-list': {
+    title: 'الطلبيات',
+    subtitle: 'عرض ومتابعة الطلبيات المسجلة خلال مدة محددة (من / إلى)',
+    category: 'عرض الفواتير',
+    Icon: ClipboardList,
     points: [
-      'تصفية المبالغ المقبوضة حسب تاريخ محدد أو فترة (من / إلى)',
-      'تصفية حسب الخزينة أو الحساب (عميل / مورد)',
-      'عرض إجمالي المقبوضات وتفاصيل كل سند قبض',
+      'تصفية الطلبيات حسب الفترة والحالة (جديدة / قيد التجهيز / محوّلة لفاتورة)',
+      'عرض بيانات العميل أو المورد وتفاصيل الأصناف المطلوبة',
+      'تحويل الطلبية مباشرة إلى فاتورة بيع أو فاتورة شراء',
     ],
   },
-  'payments-list': {
-    title: 'المبالغ المصروفة',
-    subtitle: 'عرض سجل سندات الصرف والمبالغ الخارجة من المحل في تاريخ معين',
-    category: 'الفواتير والسجلات',
-    Icon: ArrowUpCircle,
-    tone: 'danger',
+  'stock-adjustment': {
+    title: 'تسوية مخزون',
+    subtitle: 'إضافة أو خصم كميات من المخزون (تالف / عجز / زيادة / رصيد أول مدة)',
+    category: 'المخزون والأصناف',
+    Icon: SlidersHorizontal,
     points: [
-      'تصفية المبالغ المصروفة حسب تاريخ محدد أو فترة (من / إلى)',
-      'تصفية حسب الخزينة أو الحساب (مورد / عميل)',
-      'عرض إجمالي المصروفات وتفاصيل كل سند صرف',
+      'اختيار الأصناف بالباركود أو البحث وتحديد التشغيلة وتاريخ الصلاحية',
+      'إدخال الكمية الفعلية أو فرق الزيادة/العجز مع سبب التسوية',
+      'حفظ إذن التسوية في سجل فواتير التسوية وتحديث الأرصدة تلقائياً',
+    ],
+    shortcut: { tab: 'products', label: 'فتح شاشة إدارة الأصناف (للتسوية السريعة)' },
+  },
+  'stock-count': {
+    title: 'جرد المخزون',
+    subtitle: 'تنفيذ جلسة جرد فعلي ومطابقة الرصيد الدفتري بالرصيد الفعلي',
+    category: 'المخزون والأصناف',
+    Icon: ClipboardCheck,
+    points: [
+      'مسح الأصناف بالباركود وإدخال الكميات الفعلية في المحل',
+      'مقارنة الكمية الفعلية بالرصيد الدفتري وإظهار العجز والزيادة لكل صنف',
+      'اعتماد الجرد وترحيل الفروقات كفاتورة جرد رسمية',
+    ],
+  },
+  'adjustment-invoices': {
+    title: 'فواتير التسوية',
+    subtitle: 'عرض سجل أذون وفواتير التسوية المخزنية خلال مدة محددة',
+    category: 'المخزون والأصناف',
+    Icon: FileText,
+    points: [
+      'تصفية فواتير التسوية حسب الفترة أو المستخدم أو سبب التسوية',
+      'عرض تفاصيل الأصناف المعدّلة والكميات قبل وبعد التسوية',
+      'طباعة إذن التسوية للمراجعة والتدقيق',
     ],
   },
   'inventory-report': {
-    title: 'تقرير الجرد',
-    subtitle: 'عرض أرصدة وقيمة المخزون والجرد الفعلي في تاريخ معين',
-    category: 'التقارير والسجلات',
+    title: 'فواتير الجرد',
+    subtitle: 'عرض أرصدة وقيمة المخزون وفواتير الجرد الفعلي في تاريخ معين أو خلال مدة',
+    category: 'المخزون والأصناف',
     Icon: ClipboardCheck,
-    tone: 'navy',
     points: [
       'تحديد تاريخ الجرد وعرض الرصيد الدفتري وقيمة المخزون بالتكلفة وسعر البيع',
       'تصفية حسب التصنيف أو الماركة أو الأصناف المنخفضة / المنتهية',
       'طباعة كشف الجرد وتصديره للمراجعة الدورية',
     ],
-    shortcut: { tab: 'products', label: 'فتح شاشة المخزون والأصناف الحالية' },
+    shortcut: { tab: 'products', label: 'فتح شاشة إدارة الأصناف الحالية' },
+  },
+  'balance-sheet': {
+    title: 'تقرير الميزانية',
+    subtitle: 'عرض المركز المالي للمحل (الأصول والالتزامات وحقوق الملكية)',
+    category: 'التقارير',
+    Icon: Scale,
+    points: [
+      'عرض الأصول المتداولة (النقدية بالخزائن، قيمة المخزون، مستحقات العملاء)',
+      'عرض الالتزامات (مستحقات الموردين وأي التزامات أخرى)',
+      'حساب صافي المركز المالي وحقوق الملكية مع إمكانية الطباعة',
+    ],
+  },
+  'income-statement': {
+    title: 'قائمة الدخل (الأرباح والخسائر)',
+    subtitle: 'حساب صافي الربح أو الخسارة خلال مدة محددة (من / إلى)',
+    category: 'التقارير',
+    Icon: LineChart,
+    points: [
+      'إجمالي المبيعات مطروحاً منها مرتجعات البيع والخصومات',
+      'تكلفة البضاعة المباعة لحساب مجمل الربح',
+      'خصم المصروفات التشغيلية للوصول إلى صافي الربح مع الطباعة',
+    ],
+  },
+  'sales-report': {
+    title: 'تقرير المبيعات',
+    subtitle: 'تحليل شامل للمبيعات خلال مدة محددة حسب الصنف، العميل، أو طريقة الدفع',
+    category: 'التقارير',
+    Icon: Receipt,
+    points: [
+      'مقارنة المبيعات اليومية والأسبوعية والشهرية خلال فترة (من / إلى)',
+      'ترتيب الأصناف الأكثر والأقل مبيعاً والأكثر ربحية',
+      'توزيع المبيعات حسب طريقة الدفع (نقدي / فيزا / إنستاباي / محفظة / آجل)',
+    ],
+  },
+  'purchases-report': {
+    title: 'تقرير المشتريات',
+    subtitle: 'تحليل شامل للمشتريات والتوريدات خلال مدة محددة حسب المورد أو الصنف',
+    category: 'التقارير',
+    Icon: ShoppingBag,
+    points: [
+      'إجمالي المشتريات والمرتجعات خلال فترة (من / إلى)',
+      'توزيع المشتريات حسب كل مورد ومقارنة الأسعار عبر الزمن',
+      'طباعة وتصدير التقرير للمراجعة المالية',
+    ],
+  },
+  'shifts-report': {
+    title: 'سجل الورديات',
+    subtitle: 'متابعة الورديات المفتوحة والمغلقة وفروقات الدرج (عجز / زيادة)',
+    category: 'التقارير',
+    Icon: Clock,
+    points: [
+      'تصفية الورديات حسب التاريخ أو الكاشير أو الحالة',
+      'مقارنة النقدية المتوقعة بالدرج مع النقدية الفعلية المدخلة',
+      'عرض تفاصيل مبيعات كل وردية حسب طريقة الدفع والمرتجعات',
+    ],
   },
   suppliers: {
     title: 'الموردين',
     subtitle: 'إدارة بيانات الموردين وأرصدتهم وكشوف حساباتهم (منفصلة عن المشتريات)',
     category: 'الحسابات والإدارة',
     Icon: Truck,
-    tone: 'navy',
     points: [
       'إضافة وتعديل بيانات الموردين وأرقام التواصل والعناوين',
       'عرض الرصيد الحالي لكل مورد (فواتير شراء، مرتجعات، سندات صرف وقبض)',
       'استخراج كشف حساب تفصيلي للمورد خلال أي فترة زمنية',
     ],
-    shortcut: { tab: 'purchases', label: 'الانتقال مؤقتاً إلى شاشة المشتريات الحالية' },
+    shortcut: { tab: 'purchases', label: 'الانتقال مؤقتاً إلى شاشة فاتورة الشراء' },
   },
   customers: {
     title: 'حسابات العملاء',
     subtitle: 'إدارة بيانات العملاء وأرصدتهم وكشوف حساباتهم',
     category: 'الحسابات والإدارة',
     Icon: Users,
-    tone: 'primary',
     points: [
       'إضافة وتعديل بيانات العملاء وأرقام الهواتف والحد الائتماني',
       'عرض المديونيات والأرصدة وربطها بالفواتير والمرتجعات وسندات القبض',
@@ -329,11 +328,10 @@ const PLACEHOLDER_MODULES = {
     ],
   },
   treasury: {
-    title: 'النقدية (الخزائن)',
+    title: 'النقدية والخزائن',
     subtitle: 'عرض أرصدة الخزائن المتاحة واستعراض حركة كل خزينة بالتفصيل',
     category: 'الحسابات والإدارة',
     Icon: Wallet,
-    tone: 'success',
     points: [
       'تعريف وإدارة الخزائن (درج الكاشير، الخزينة الرئيسية، المحافظ والحسابات)',
       'عرض الرصيد اللحظي لكل خزينة وإجمالي النقدية المتاحة',
@@ -343,7 +341,7 @@ const PLACEHOLDER_MODULES = {
 };
 
 /* --------------------------------------------------------------------------
-   3. دوال ومكوّنات صغيرة قابلة لإعادة الاستخدام داخل الصفحة
+   3. دوال ومكوّنات صغيرة قابلة لإعادة الاستخدام
    -------------------------------------------------------------------------- */
 const readSavedUser = () => {
   try {
@@ -355,108 +353,55 @@ const readSavedUser = () => {
   }
 };
 
-function TileBadge({ ready }) {
-  if (ready === true) return <span className="df-badge df-badge-success">جاهز</span>;
-  if (ready === 'partial') return <span className="df-badge df-badge-info">متاح</span>;
-  return <span className="df-badge df-badge-muted">قريباً</span>;
-}
+// تحديد الشاشة الافتراضية التي يبدأ بها المستخدم بعد تسجيل الدخول حسب صلاحياته
+const getDefaultTab = (userObj) => {
+  const perms = Array.isArray(userObj?.permissions) ? userObj.permissions : [];
+  if (perms.includes('pos.sell')) return 'pos';
+  if (perms.includes('inventory.manage')) return 'products';
+  if (perms.includes('users.manage')) return 'company-settings';
+  return 'pos';
+};
 
-function DashboardTile({ item, onSelect }) {
-  const { id, title, desc, Icon, tone, ready } = item;
+function SidebarGroup({ label, Icon, items, activeTab, expanded, onToggle, onSelect }) {
+  if (!items.length) return null;
+  const isChildActive = items.some((item) => item.id === activeTab);
+
   return (
-    <button
-      type="button"
-      className={`df-tile tone-${tone}`}
-      onClick={() => onSelect(id)}
-    >
-      <div className="df-tile-top">
-        <span className="df-tile-icon">
-          <Icon size={20} />
+    <div>
+      <button
+        type="button"
+        className={`menu-item df-nav-parent ${isChildActive ? 'active' : ''}`}
+        onClick={onToggle}
+      >
+        <span className="df-nav-parent-label">
+          <Icon size={18} /> {label}
         </span>
-        <TileBadge ready={ready} />
-      </div>
-      <div>
-        <div className="df-tile-title">{title}</div>
-        <div className="df-tile-desc">{desc}</div>
-      </div>
-    </button>
-  );
-}
+        {expanded ? <ChevronDown size={15} /> : <ChevronLeft size={15} />}
+      </button>
 
-function DashboardSection({ title, hint, Icon, light = false, compact = false, tiles, onSelect }) {
-  if (!tiles.length) return null;
-  return (
-    <section className="df-panel">
-      <div className={`df-panel-header ${light ? 'is-light' : ''}`}>
-        <h3 className="df-panel-title">
-          <Icon size={17} color={light ? '#0b74de' : '#38bdf8'} />
-          {title}
-        </h3>
-        {hint && (
-          <span style={{ fontSize: 11.5, opacity: light ? 1 : 0.85, color: light ? '#64748b' : undefined }}>
-            {hint}
-          </span>
-        )}
-      </div>
-      <div className="df-panel-body">
-        <div className={`df-dash-grid ${compact ? 'is-compact' : ''}`}>
-          {tiles.map((tile) => (
-            <DashboardTile key={tile.id} item={tile} onSelect={onSelect} />
+      {expanded && (
+        <div className="df-nav-sub">
+          {items.map(({ id, label: itemLabel, Icon: ItemIcon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`menu-item df-nav-sub-item ${activeTab === id ? 'active' : ''}`}
+              onClick={() => onSelect(id)}
+            >
+              <ItemIcon size={15} /> {itemLabel}
+            </button>
           ))}
         </div>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }
 
-function PlaceholderScreen({ info, onGoHome, onOpenTab }) {
+function PlaceholderScreen({ info, onOpenTab }) {
   const { Icon, title, subtitle, category, points, shortcut } = info;
   return (
     <div className="df-page">
-      <div className="df-panel df-stub-card">
-        <div className="df-panel-header is-light">
-          <div className="df-topbar-brand">
-            <span className="df-topbar-icon">
-              <Icon size={22} />
-            </span>
-            <div>
-              <h2 className="df-topbar-title">{title}</h2>
-              <p className="df-topbar-subtitle">{subtitle}</p>
-            </div>
-          </div>
-          <span className="df-badge df-badge-muted">
-            <Clock size={12} /> قيد البرمجة — {category}
-          </span>
-        </div>
-
-        <div className="df-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ background: '#f4f7fb', border: '1px solid #dce3ec', borderRadius: 7, padding: '12px 16px' }}>
-            <h4 style={{ margin: '0 0 8px', fontSize: 12.5, color: '#1b2a4a' }}>
-              ما سيتم تنفيذه في هذه الشاشة:
-            </h4>
-            <ul className="df-stub-list">
-              {points.map((point, index) => (
-                <li key={index}>{point}</li>
-              ))}
-            </ul>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" className="df-btn df-btn-primary" onClick={onGoHome}>
-              <ArrowRight size={15} /> العودة إلى لوحة التحكم
-            </button>
-            {shortcut && (
-              <button
-                type="button"
-                className="df-btn df-btn-soft-primary"
-                onClick={() => onOpenTab(shortcut.tab)}
-              >
-                {shortcut.label}
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+  
     </div>
   );
 }
@@ -468,8 +413,16 @@ function App() {
   const [token, setToken] = useState(() => localStorage.getItem('token') || '');
   const [user, setUser] = useState(() => readSavedUser());
 
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [reportsExpanded, setReportsExpanded] = useState(true);
+  const [activeTab, setActiveTab] = useState(() => getDefaultTab(readSavedUser()));
+
+  // حالة فتح وطيّ القوائم الفرعية في الشريط الجانبي
+  const [expandedGroups, setExpandedGroups] = useState({
+    settings: false,
+    newInvoice: true,
+    viewInvoices: false,
+    inventory: false,
+    reports: false,
+  });
 
   // حالة نموذج تسجيل الدخول
   const [username, setUsername] = useState('');
@@ -488,7 +441,7 @@ function App() {
     clearAuthSession();
     setToken('');
     setUser(null);
-    setActiveTab('dashboard');
+    setActiveTab('pos');
     setUsersList([]);
     setRoles([]);
     setLogs([]);
@@ -519,7 +472,7 @@ function App() {
       localStorage.setItem('user', JSON.stringify(data.user));
       setToken(data.token);
       setUser(data.user);
-      setActiveTab('dashboard');
+      setActiveTab(getDefaultTab(data.user));
       setUsername('');
       setPassword('');
     } catch (err) {
@@ -549,7 +502,10 @@ function App() {
       );
     } catch (err) {
       if (err.status !== 401) {
-        setAdminAlert({ type: 'error', text: err.message || 'تعذر تحميل بيانات المستخدمين وسجل الحركات' });
+        setAdminAlert({
+          type: 'error',
+          text: err.message || 'تعذر تحميل بيانات المستخدمين وسجل الحركات',
+        });
       }
     }
   }, []);
@@ -593,7 +549,9 @@ function App() {
       >
         <div className="df-panel" style={{ width: 380, maxWidth: '92vw' }}>
           <div className="df-panel-header" style={{ justifyContent: 'center' }}>
-            <h2 className="df-panel-title" style={{ fontSize: 16 }}>نظام ERP المتكامل</h2>
+            <h2 className="df-panel-title" style={{ fontSize: 16 }}>
+              نظام ERP المتكامل
+            </h2>
           </div>
           <div className="df-panel-body">
             {loginError && <div className="df-alert df-alert-error">{loginError}</div>}
@@ -613,7 +571,11 @@ function App() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
-              <button type="submit" className="df-btn df-btn-primary df-btn-block" disabled={loggingIn}>
+              <button
+                type="submit"
+                className="df-btn df-btn-primary df-btn-block"
+                disabled={loggingIn}
+              >
                 {loggingIn ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول'}
               </button>
             </form>
@@ -630,155 +592,184 @@ function App() {
   const canSellPos = permissions.includes('pos.sell');
   const canManageFinance = canManageUsers || canManageInventory;
 
-  // تعريف مفاتيح لوحة التحكم حسب الأقسام الثلاثة
-  const dashboardSections = [
-    {
-      title: 'إصدار فاتورة أو حركة جديدة',
-      hint: 'البيع • الطلبيات • الشراء • المرتجعات • القبض والصرف',
-      Icon: Banknote,
-      tiles: [
-        canSellPos && { id: 'pos', title: 'فاتورة بيع', desc: 'فتح شاشة الكاشير وإصدار فاتورة بيع جديدة', Icon: ShoppingCart, tone: 'primary', ready: true },
-        (canSellPos || canManageInventory) && { id: 'new-order', title: 'طلبية جديدة', desc: 'تسجيل طلبية جديدة وتجهيزها قبل تحويلها لفاتورة', Icon: ClipboardList, tone: 'primary', ready: false },
-        canManageInventory && { id: 'purchases', title: 'فاتورة شراء', desc: 'عمل فاتورة شراء جديدة وزيادة المخزون', Icon: ShoppingBag, tone: 'navy', ready: true },
-        canSellPos && { id: 'sales-return-new', title: 'فاتورة مرتجع بيع', desc: 'فتح فاتورة مرتجع بيع جديدة واسترداد الأصناف', Icon: Undo2, tone: 'warning', ready: false },
-        canManageInventory && { id: 'purchase-returns', title: 'مرتجع شراء', desc: 'إصدار مرتجع مشتريات لمورد والخصم من المخزون', Icon: RotateCcw, tone: 'danger', ready: true },
-        canManageFinance && { id: 'cash-in', title: 'توريد مبلغ للمحل', desc: 'سند قبض من حساب معين (مورد أو عميل)', Icon: ArrowDownCircle, tone: 'success', ready: false },
-        canManageFinance && { id: 'cash-out', title: 'صرف مبلغ', desc: 'سند صرف لحساب معين (مورد أو عميل)', Icon: ArrowUpCircle, tone: 'danger', ready: false },
-      ].filter(Boolean),
-    },
-    {
-      title: 'الفواتير والسجلات (عرض حسب تاريخ معين)',
-      hint: 'بحث ومراجعة الفواتير والمقبوضات والمصروفات والجرد',
-      Icon: FileText,
-      light: true,
-      compact: true,
-      tiles: [
-        canManageInventory && { id: 'purchase-invoices', title: 'فواتير المشتريات', desc: 'عرض فواتير المشتريات في تاريخ معين', Icon: FileText, tone: 'navy', ready: false },
-        canSellPos && { id: 'sales-invoices', title: 'فواتير البيع', desc: 'عرض فواتير البيع في تاريخ معين', Icon: Receipt, tone: 'primary', ready: false },
-        canSellPos && { id: 'sales-returns-list', title: 'فواتير مرتجع البيع', desc: 'عرض فواتير مرتجع البيع في تاريخ معين', Icon: Undo2, tone: 'warning', ready: false },
-        canManageInventory && { id: 'purchase-returns-list', title: 'مرتجع الشراء', desc: 'عرض إشعارات مرتجع الشراء في تاريخ معين', Icon: RotateCcw, tone: 'danger', ready: false },
-        canManageFinance && { id: 'receipts-list', title: 'المبالغ المقبوضة', desc: 'عرض سندات القبض في تاريخ معين', Icon: ArrowDownCircle, tone: 'success', ready: false },
-        canManageFinance && { id: 'payments-list', title: 'المبالغ المصروفة', desc: 'عرض سندات الصرف في تاريخ معين', Icon: ArrowUpCircle, tone: 'danger', ready: false },
-        canManageInventory && { id: 'inventory-report', title: 'تقرير الجرد', desc: 'عرض أرصدة وجرد المخزون في تاريخ معين', Icon: ClipboardCheck, tone: 'navy', ready: false },
-      ].filter(Boolean),
-    },
-    {
-      title: 'الحسابات والمخزون والخزائن والتقارير',
-      Icon: LayoutDashboard,
-      light: true,
-      tiles: [
-        canManageInventory && { id: 'products', title: 'المخزون والأصناف', desc: 'إدارة الأصناف والأسعار والتصنيفات وكارت الصنف', Icon: Package, tone: 'navy', ready: true },
-        canManageInventory && { id: 'suppliers', title: 'الموردين', desc: 'إدارة بيانات الموردين وكشوف الحسابات', Icon: Truck, tone: 'primary', ready: false },
-        canManageFinance && { id: 'customers', title: 'حسابات العملاء', desc: 'عرض بيانات العملاء والأرصدة وكشوف الحسابات', Icon: Users, tone: 'primary', ready: false },
-        canManageFinance && { id: 'treasury', title: 'النقدية (الخزائن)', desc: 'عرض أرصدة الخزائن واستعراض حركتها بالتفصيل', Icon: Wallet, tone: 'success', ready: false },
-        canManageInventory && { id: 'reports', title: 'التقارير', desc: 'معدلات البيع للأصناف وتقارير أخرى لاحقاً', Icon: BarChart3, tone: 'navy', ready: 'partial' },
-        canManageUsers && { id: 'company-settings', title: 'بيانات الشركة', desc: 'الاسم، الشعار، التليفون، العنوان، خرائط جوجل والرقم الضريبي', Icon: Building2, tone: 'navy', ready: true },
-        canManageUsers && { id: 'users', title: 'المستخدمين والصلاحيات', desc: 'إدارة الحسابات والأدوار وسجل الحركات', Icon: ShieldCheck, tone: 'navy', ready: true },
-      ].filter(Boolean),
-    },
-  ];
-
-  // تعريف عناصر القائمة الجانبية كبيانات منظّمة
-  const mainNavItems = [
+  // 1. الإعدادات (أول تاب في الشريط الجانبي — وبداخله بيانات الشركة)
+  const settingsItems = [
     { id: 'company-settings', label: 'بيانات الشركة', Icon: Building2, visible: canManageUsers },
-    { id: 'dashboard', label: 'لوحة التحكم', Icon: LayoutDashboard, visible: true },
-    { id: 'pos', label: 'فاتورة بيع', Icon: ShoppingCart, visible: canSellPos },
-    { id: 'new-order', label: 'طلبية جديدة', Icon: ClipboardList, visible: canSellPos || canManageInventory },
-    { id: 'products', label: 'المخزون والأصناف', Icon: Package, visible: canManageInventory },
-    { id: 'suppliers', label: 'الموردين', Icon: Truck, visible: canManageInventory },
-    { id: 'purchases', label: 'المشتريات', Icon: ShoppingBag, visible: canManageInventory },
-    { id: 'purchase-returns', label: 'مرتجع شراء', Icon: RotateCcw, visible: canManageInventory },
   ].filter((item) => item.visible);
 
-  const reportTiles = [
-    { id: 'replenishment', title: 'معدلات البيع للأصناف', desc: 'معدلات البيع اليومية والموسمية وإعادة الطلب', Icon: TrendingUp, tone: 'primary', ready: true },
-    { id: 'inventory-report', title: 'تقرير الجرد', desc: 'جرد وتقييم المخزون في تاريخ محدد', Icon: ClipboardCheck, tone: 'navy', ready: false },
-  ];
+  // 2. ابدأ فاتورة
+  const newInvoiceItems = [
+    { id: 'pos', label: 'فاتورة بيع', Icon: ShoppingCart, visible: canSellPos },
+    { id: 'purchases', label: 'فاتورة شراء', Icon: ShoppingBag, visible: canManageInventory },
+    { id: 'cash-out', label: 'صرف مبلغ', Icon: ArrowUpCircle, visible: canManageFinance },
+    { id: 'cash-in', label: 'توريد مبلغ', Icon: ArrowDownCircle, visible: canManageFinance },
+    { id: 'sales-return-new', label: 'مرتجع بيع', Icon: Undo2, visible: canSellPos },
+    { id: 'purchase-returns', label: 'مرتجع شراء', Icon: RotateCcw, visible: canManageInventory },
+    {
+      id: 'new-order',
+      label: 'طلبية جديدة',
+      Icon: ClipboardList,
+      visible: canSellPos || canManageInventory,
+    },
+  ].filter((item) => item.visible);
 
-  const isReportChildActive =
-    activeTab === 'reports' || activeTab === 'replenishment' || activeTab === 'inventory-report';
+  // 3. عرض الفواتير (خلال مدة من / إلى)
+  const viewInvoicesItems = [
+    { id: 'sales-invoices', label: 'فواتير البيع', Icon: Receipt, visible: canSellPos },
+    { id: 'purchase-invoices', label: 'فواتير الشراء', Icon: FileText, visible: canManageInventory },
+    { id: 'payments-list', label: 'المبالغ المصروفة', Icon: ArrowUpCircle, visible: canManageFinance },
+    { id: 'receipts-list', label: 'المبالغ المقبوضة', Icon: ArrowDownCircle, visible: canManageFinance },
+    { id: 'sales-returns-list', label: 'مرتجعات البيع', Icon: Undo2, visible: canSellPos },
+    { id: 'purchase-returns-list', label: 'مرتجعات الشراء', Icon: RotateCcw, visible: canManageInventory },
+    {
+      id: 'orders-list',
+      label: 'الطلبيات',
+      Icon: ClipboardList,
+      visible: canSellPos || canManageInventory,
+    },
+  ].filter((item) => item.visible);
 
-  const activePlaceholder = PLACEHOLDER_MODULES[activeTab] || null;
+  // 4. المخزون والأصناف
+  const inventoryItems = [
+    { id: 'products', label: 'إدارة الأصناف', Icon: Package, visible: canManageInventory },
+    { id: 'stock-adjustment', label: 'تسوية مخزون', Icon: SlidersHorizontal, visible: canManageInventory },
+    { id: 'stock-count', label: 'جرد المخزون', Icon: ClipboardCheck, visible: canManageInventory },
+    { id: 'adjustment-invoices', label: 'فواتير التسوية', Icon: FileText, visible: canManageInventory },
+    { id: 'inventory-report', label: 'فواتير الجرد', Icon: ClipboardCheck, visible: canManageInventory },
+  ].filter((item) => item.visible);
+
+  // 5. التقارير (بدون تقرير الجرد — وإضافة الميزانية، قائمة الدخل، المبيعات، المشتريات)
+  const reportItems = [
+    { id: 'balance-sheet', label: 'الميزانية', Icon: Scale, visible: canManageFinance },
+    { id: 'income-statement', label: 'قائمة الدخل', Icon: LineChart, visible: canManageFinance },
+    { id: 'sales-report', label: 'المبيعات', Icon: Receipt, visible: canSellPos || canManageFinance },
+    { id: 'purchases-report', label: 'المشتريات', Icon: ShoppingBag, visible: canManageInventory },
+    { id: 'replenishment', label: 'معدلات البيع للأصناف', Icon: TrendingUp, visible: canManageInventory },
+    { id: 'shifts-report', label: 'سجل الورديات', Icon: Clock, visible: canSellPos || canManageUsers },
+  ].filter((item) => item.visible);
+
+  const toggleGroup = (key) => {
+    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const openTab = (tabId) => {
     setActiveTab(tabId);
-    if (tabId === 'reports') setReportsExpanded(true);
+    if (settingsItems.some((item) => item.id === tabId)) {
+      setExpandedGroups((prev) => ({ ...prev, settings: true }));
+    } else if (newInvoiceItems.some((item) => item.id === tabId)) {
+      setExpandedGroups((prev) => ({ ...prev, newInvoice: true }));
+    } else if (viewInvoicesItems.some((item) => item.id === tabId)) {
+      setExpandedGroups((prev) => ({ ...prev, viewInvoices: true }));
+    } else if (inventoryItems.some((item) => item.id === tabId)) {
+      setExpandedGroups((prev) => ({ ...prev, inventory: true }));
+    } else if (reportItems.some((item) => item.id === tabId)) {
+      setExpandedGroups((prev) => ({ ...prev, reports: true }));
+    }
   };
+
+  const activePlaceholder = PLACEHOLDER_MODULES[activeTab] || null;
 
   return (
     <div className="layout">
-      <style>{DASHBOARD_STYLES}</style>
+      <style>{SIDEBAR_STYLES}</style>
 
       <aside className="sidebar">
         <div className="sidebar-brand">ERP System</div>
         <nav className="sidebar-menu">
-          {mainNavItems.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              className={`menu-item ${activeTab === id ? 'active' : ''}`}
-              onClick={() => openTab(id)}
-            >
-              <Icon size={18} /> {label}
-            </button>
-          ))}
+          {/* 1. الإعدادات (أول تاب — وبداخله بيانات الشركة) */}
+          <SidebarGroup
+            label="الإعدادات"
+            Icon={Settings}
+            items={settingsItems}
+            activeTab={activeTab}
+            expanded={expandedGroups.settings}
+            onToggle={() => toggleGroup('settings')}
+            onSelect={openTab}
+          />
 
+          {/* 2. النقدية والخزائن */}
           {canManageFinance && (
-            <>
-              <div className="df-nav-divider">الحسابات والنقدية</div>
-              <button
-                className={`menu-item ${activeTab === 'customers' ? 'active' : ''}`}
-                onClick={() => openTab('customers')}
-              >
-                <Users size={18} /> حسابات العملاء
-              </button>
-              <button
-                className={`menu-item ${activeTab === 'treasury' ? 'active' : ''}`}
-                onClick={() => openTab('treasury')}
-              >
-                <Wallet size={18} /> النقدية والخزائن
-              </button>
-            </>
+            <button
+              type="button"
+              className={`menu-item ${activeTab === 'treasury' ? 'active' : ''}`}
+              onClick={() => openTab('treasury')}
+            >
+              <Wallet size={18} /> النقدية والخزائن
+            </button>
           )}
 
+          {/* 3. ابدأ فاتورة */}
+          <SidebarGroup
+            label="ابدأ فاتورة"
+            Icon={Banknote}
+            items={newInvoiceItems}
+            activeTab={activeTab}
+            expanded={expandedGroups.newInvoice}
+            onToggle={() => toggleGroup('newInvoice')}
+            onSelect={openTab}
+          />
+
+          {/* 4. عرض الفواتير */}
+          <SidebarGroup
+            label="عرض الفواتير"
+            Icon={FileText}
+            items={viewInvoicesItems}
+            activeTab={activeTab}
+            expanded={expandedGroups.viewInvoices}
+            onToggle={() => toggleGroup('viewInvoices')}
+            onSelect={openTab}
+          />
+
+          {/* 5. المخزون والأصناف */}
+          <SidebarGroup
+            label="المخزون والأصناف"
+            Icon={Package}
+            items={inventoryItems}
+            activeTab={activeTab}
+            expanded={expandedGroups.inventory}
+            onToggle={() => toggleGroup('inventory')}
+            onSelect={openTab}
+          />
+
+          {/* 6. الموردين */}
           {canManageInventory && (
-            <div>
-              <div className="df-nav-divider">التحليلات والتقارير</div>
-              <button
-                className={`menu-item df-nav-parent ${isReportChildActive ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveTab('reports');
-                  setReportsExpanded((prev) => !prev);
-                }}
-              >
-                <span className="df-nav-parent-label">
-                  <BarChart3 size={18} /> التقارير
-                </span>
-                {reportsExpanded ? <ChevronDown size={15} /> : <ChevronLeft size={15} />}
-              </button>
-
-              {reportsExpanded && (
-                <div className="df-nav-sub">
-                  <button
-                    className={`menu-item df-nav-sub-item ${activeTab === 'replenishment' ? 'active' : ''}`}
-                    onClick={() => openTab('replenishment')}
-                  >
-                    <TrendingUp size={15} /> معدلات البيع للأصناف
-                  </button>
-                  <button
-                    className={`menu-item df-nav-sub-item ${activeTab === 'inventory-report' ? 'active' : ''}`}
-                    onClick={() => openTab('inventory-report')}
-                  >
-                    <ClipboardCheck size={15} /> تقرير الجرد
-                  </button>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              className={`menu-item ${activeTab === 'suppliers' ? 'active' : ''}`}
+              onClick={() => openTab('suppliers')}
+            >
+              <Truck size={18} /> الموردين
+            </button>
           )}
 
+          {/* 7. حسابات العملاء */}
+          {canManageFinance && (
+            <button
+              type="button"
+              className={`menu-item ${activeTab === 'customers' ? 'active' : ''}`}
+              onClick={() => openTab('customers')}
+            >
+              <Users size={18} /> حسابات العملاء
+            </button>
+          )}
+
+          {/* 8. التقارير */}
+          <SidebarGroup
+            label="التقارير"
+            Icon={BarChart3}
+            items={reportItems}
+            activeTab={activeTab}
+            expanded={expandedGroups.reports}
+            onToggle={() => toggleGroup('reports')}
+            onSelect={openTab}
+          />
+
+          {/* 9. المستخدمين والصلاحيات */}
           {canManageUsers && (
             <>
               <div className="df-nav-divider">الإدارة</div>
               <button
+                type="button"
                 className={`menu-item ${activeTab === 'users' ? 'active' : ''}`}
                 onClick={() => openTab('users')}
               >
@@ -801,82 +792,21 @@ function App() {
         </header>
 
         <main className="content">
-          {activeTab === 'dashboard' && (
-            <div className="df-page">
-              <div className="df-topbar">
-                <div>
-                  <h2 className="df-topbar-title">لوحة التحكم الرئيسية</h2>
-                  <p className="df-topbar-subtitle">
-                    جميع مفاتيح العمليات والفواتير والحسابات والتقارير — المفاتيح الموسومة بـ «قريباً» جاهزة للبرمجة تباعاً.
-                  </p>
-                </div>
-                <div className="df-topbar-actions">
-                  <span className="df-badge df-badge-success">جاهز للعمل</span>
-                  <span className="df-badge df-badge-muted">قيد البرمجة</span>
-                </div>
-              </div>
-
-              {dashboardSections.map((section) => (
-                <DashboardSection key={section.title} {...section} onSelect={openTab} />
-              ))}
-            </div>
-          )}
-
-          {activeTab === 'reports' && canManageInventory && (
-            <div className="df-page">
-              <div className="df-topbar">
-                <div>
-                  <h2 className="df-topbar-title">مركز التقارير</h2>
-                  <p className="df-topbar-subtitle">
-                    اختر التقرير المطلوب — سنضيف هنا باقي التقارير التحليلية تباعاً حسب تحديدك.
-                  </p>
-                </div>
-                <button type="button" className="df-btn" onClick={() => openTab('dashboard')}>
-                  <ArrowRight size={15} /> العودة للوحة التحكم
-                </button>
-              </div>
-
-              <section className="df-panel">
-                <div className="df-panel-header">
-                  <h3 className="df-panel-title">
-                    <BarChart3 size={17} color="#38bdf8" />
-                    التقارير المتاحة والقادمة
-                  </h3>
-                </div>
-                <div className="df-panel-body">
-                  <div className="df-dash-grid">
-                    {reportTiles.map((tile) => (
-                      <DashboardTile key={tile.id} item={tile} onSelect={openTab} />
-                    ))}
-                    <div className="df-tile-dashed">
-                      <Clock size={20} />
-                      <span>مساحة مخصصة لتقارير أخرى سنحددها ونبرمجها لاحقاً</span>
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </div>
-          )}
-
-          {activePlaceholder && (
-            <PlaceholderScreen
-              info={activePlaceholder}
-              onGoHome={() => openTab('dashboard')}
-              onOpenTab={openTab}
-            />
-          )}
-
           {activeTab === 'pos' && canSellPos && <PosPage token={token} user={user} />}
           {activeTab === 'products' && canManageInventory && <ProductsPage token={token} />}
           {activeTab === 'replenishment' && canManageInventory && <ReplenishmentPage token={token} />}
           {activeTab === 'purchases' && canManageInventory && <PurchasesPage token={token} />}
           {activeTab === 'purchase-returns' && canManageInventory && <PurchaseReturnsPage token={token} />}
           {activeTab === 'company-settings' && canManageUsers && <CompanySettingsPage token={token} />}
-
+          {activeTab === 'customers' && canManageFinance && <CustomersPage token={token} user={user} />}
           {activeTab === 'users' && canManageUsers && (
             <div className="df-page">
               {adminAlert.text && (
-                <div className={`df-alert df-alert-${adminAlert.type === 'success' ? 'success' : 'error'}`}>
+                <div
+                  className={`df-alert df-alert-${
+                    adminAlert.type === 'success' ? 'success' : 'error'
+                  }`}
+                >
                   <span>{adminAlert.text}</span>
                   <button
                     type="button"
@@ -953,7 +883,9 @@ function App() {
                       <tbody>
                         {usersList.length === 0 ? (
                           <tr>
-                            <td colSpan="3" className="df-empty">لا يوجد مستخدمون مسجلون.</td>
+                            <td colSpan="3" className="df-empty">
+                              لا يوجد مستخدمون مسجلون.
+                            </td>
                           </tr>
                         ) : (
                           usersList.map((u) => (
@@ -988,7 +920,9 @@ function App() {
                       <tbody>
                         {logs.length === 0 ? (
                           <tr>
-                            <td colSpan="4" className="df-empty">لا توجد حركات مسجلة حتى الآن.</td>
+                            <td colSpan="4" className="df-empty">
+                              لا توجد حركات مسجلة حتى الآن.
+                            </td>
                           </tr>
                         ) : (
                           logs.map((l) => (

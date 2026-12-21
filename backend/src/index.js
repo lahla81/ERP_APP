@@ -14,7 +14,7 @@ const posRoutes = require('./routes/pos');
 const purchaseReturnRoutes = require('./routes/purchaseReturns');
 const companyRoutes = require('./routes/company');
 const startAutoCloseShiftsJob = require('./jobs/autoCloseShifts');
-
+const customersRoutes = require('./routes/customers');
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
@@ -50,7 +50,7 @@ app.use('/api/purchases', purchaseRoutes);
 app.use('/api/pos', posRoutes);
 app.use('/api/purchase-returns', purchaseReturnRoutes);
 app.use('/api/company', companyRoutes);
-
+app.use('/api/customers', customersRoutes);
 // معالجة المسارات غير الموجودة
 app.use('/api', (req, res) => {
   res.status(404).json({ message: 'المسار المطلوب غير موجود' });

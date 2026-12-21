@@ -116,34 +116,49 @@ export function printHtmlSilently(html) {
 }
 
 /**
- * بناء كود HTML لإيصال حراري مقاس 80mm لفاتورة بيع
- * يقبل كائن company اختيارياً من /api/company لإظهار الشعار والعنوان والرقم الضريبي
+ * بناء كود HTML لإيصال حراري مقاس 80mm موحّد لفواتير البيع والشراء
+ * options.kind: 'sale' (افتراضي) | 'purchase'
  */
-export function buildThermalReceiptHtml(invoice, companyInfo = null) {
+export function buildThermalReceiptHtml(doc, companyInfo = null, options = {}) {
+  const kind = options.kind === 'purchase' ? 'purchase' : 'sale';
+  const isPurchase = kind === 'purchase';
+
   const company = { ...FALLBACK_COMPANY, ...(companyInfo || {}) };
   const currency = company.currency || 'ج.م';
-  const payMethod = String(invoice.payment_method || '').toLowerCase();
-  const payStatusText = getPaymentStatusLabel(invoice);
+  const payMethod = String(doc.payment_method || 'cash').toLowerCase();
+  const payStatusText = getPaymentStatusLabel(doc);
 
-  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  const items = Array.isArray(doc.items) ? doc.items : [];
   const itemsCount = items.length;
   const totalUnits = Number(
     items.reduce((sum, item) => sum + Number(item.quantity || 0), 0).toFixed(3)
   );
 
-  const discount = Number(invoice.discount || 0);
-  const remaining = Number(invoice.remaining_amount || 0);
-  const change = Number(invoice.change_amount || 0);
-  const netTotal = invoice.total_amount ?? invoice.total ?? 0;
+  const subtotal = Number(doc.subtotal ?? doc.total_amount ?? doc.total ?? 0);
+  const discount = Number(doc.discount ?? doc.discount_amount ?? 0);
+  const deliveryFee = isPurchase ? 0 : Number(doc.delivery_fee || 0);
+  const extraChargeAmount = Number(doc.extra_charge_amount || 0);
+  const extraChargeName = String(doc.extra_charge_name || 'إضافة').trim() || 'إضافة';
+  const netTotal = Number(doc.total_amount ?? doc.total ?? subtotal);
+  const paidAmount = Number(doc.paid_amount ?? (payMethod === 'credit' ? 0 : netTotal));
+  const remaining = Number(doc.remaining_amount ?? Math.max(0, netTotal - paidAmount));
+  const change = isPurchase ? 0 : Number(doc.change_amount || 0);
 
   const logoUrl = company.logo_url ? resolveAssetUrl(company.logo_url) : '';
   const phones = [company.phone, company.secondary_phone].filter(Boolean).join(' - ');
   const fullAddress = [company.address, company.city].filter(Boolean).join(' - ');
 
+  const titleText = isPurchase ? 'فاتورة شراء' : 'فاتورة مبيعات';
+  const partyLabel = isPurchase ? 'المورد' : 'العميل';
+  const partyName = isPurchase
+    ? doc.supplier_name || 'مورد نقدي'
+    : doc.customer_name || 'عميل نقدي';
+  const priceHeader = isPurchase ? 'التكلفة' : 'السعر';
+
   const rowsHtml = items
     .map((item) => {
       const name = item.product_name || item.name || '';
-      const unitPrice = item.unit_price ?? item.price ?? 0;
+      const unitPrice = item.unit_price ?? item.unit_cost ?? item.price ?? 0;
       const lineTotal = item.subtotal ?? Number(unitPrice) * Number(item.quantity || 0);
       return `
         <tr>
@@ -159,7 +174,7 @@ export function buildThermalReceiptHtml(invoice, companyInfo = null) {
 <html dir="rtl" lang="ar">
   <head>
     <meta charset="utf-8" />
-    <title>إيصال ${escapeHtml(invoice.invoice_number || invoice.id)}</title>
+    <title>إيصال ${escapeHtml(doc.invoice_number || doc.id || '')}</title>
     <style>
       @page { size: 80mm auto; margin: 2mm; }
       body { font-family: 'Cairo', Arial, sans-serif; width: 74mm; margin: 0 auto; padding: 6px; font-size: 12px; color: #000; }
@@ -184,18 +199,18 @@ export function buildThermalReceiptHtml(invoice, companyInfo = null) {
     ${company.tax_number ? `<p class="center small">الرقم الضريبي: ${escapeHtml(company.tax_number)}</p>` : ''}
     ${company.receipt_header ? `<p class="center small">${escapeHtml(company.receipt_header)}</p>` : ''}
     <div class="line"></div>
-    <p class="center">فاتورة مبيعات: <strong>${escapeHtml(invoice.invoice_number || invoice.id)}</strong></p>
-    <p class="center small">${escapeHtml(formatDateTime(invoice.created_at))}</p>
+    <p class="center">${escapeHtml(titleText)}: <strong>${escapeHtml(doc.invoice_number || doc.id || '')}</strong></p>
+    <p class="center small">${escapeHtml(formatDateTime(doc.created_at || new Date().toISOString()))}</p>
     <div class="line"></div>
-    <p>العميل: <strong>${escapeHtml(invoice.customer_name || 'عميل نقدي')}</strong></p>
-    <p>طريقة الدفع: <strong>${escapeHtml(PAYMENT_LABELS[payMethod] || invoice.payment_method)}</strong> — (${escapeHtml(payStatusText)})</p>
+    <p>${escapeHtml(partyLabel)}: <strong>${escapeHtml(partyName)}</strong></p>
+    <p>طريقة الدفع: <strong>${escapeHtml(PAYMENT_LABELS[payMethod] || doc.payment_method || 'نقدي')}</strong> — (${escapeHtml(payStatusText)})</p>
     <div class="line"></div>
     <table>
       <thead>
         <tr>
           <th style="text-align:right;">الصنف</th>
           <th>الكمية</th>
-          <th>السعر</th>
+          <th>${escapeHtml(priceHeader)}</th>
           <th style="text-align:left;">الإجمالي</th>
         </tr>
       </thead>
@@ -203,12 +218,15 @@ export function buildThermalReceiptHtml(invoice, companyInfo = null) {
     </table>
     <div class="line"></div>
     <div class="row"><span>عدد الأصناف:</span><span>${itemsCount} صنف (${formatQty(totalUnits)} وحدة)</span></div>
-    <div class="row"><span>الإجمالي الفرعي:</span><span>${formatMoney(invoice.subtotal, currency)}</span></div>
+    <div class="row"><span>الإجمالي الفرعي:</span><span>${formatMoney(subtotal, currency)}</span></div>
     ${discount > 0 ? `<div class="row"><span>الخصم:</span><span>${formatMoney(discount, currency)}</span></div>` : ''}
+    ${deliveryFee > 0 ? `<div class="row"><span>مصاريف التوصيل:</span><span>${formatMoney(deliveryFee, currency)}</span></div>` : ''}
+    ${extraChargeAmount > 0 ? `<div class="row"><span>${escapeHtml(extraChargeName)}:</span><span>${formatMoney(extraChargeAmount, currency)}</span></div>` : ''}
     <div class="row net"><span>الصافي:</span><span>${formatMoney(netTotal, currency)}</span></div>
-    <div class="row"><span>المسدد:</span><span>${formatMoney(invoice.paid_amount, currency)}</span></div>
+    <div class="row"><span>المسدد:</span><span>${formatMoney(paidAmount, currency)}</span></div>
     ${remaining > 0 ? `<div class="row due"><span>المتبقي (آجل):</span><span>${formatMoney(remaining, currency)}</span></div>` : ''}
-    ${change > 0 ? `<div class="row"><span>الباقي للعميل:</span><span>${formatMoney(change, currency)}</span></div>` : ''}
+    ${change > 0 ? `<div class="row"><span>الباقي:</span><span>${formatMoney(change, currency)}</span></div>` : ''}
+    ${doc.notes ? `<div class="line"></div><p class="small">ملاحظات: ${escapeHtml(doc.notes)}</p>` : ''}
     <div class="line"></div>
     ${company.payment_notes ? `<p class="center small">${escapeHtml(company.payment_notes)}</p>` : ''}
     ${company.receipt_footer ? `<p class="center" style="margin-top:6px;">${escapeHtml(company.receipt_footer)}</p>` : ''}
@@ -310,8 +328,15 @@ export function buildPurchaseInvoiceHtml(invoice, items = [], companyInfo = null
 /**
  * طباعة فاتورة شراء مباشرة عبر الطابعة الافتراضية
  */
-export async function printPurchaseInvoice(invoice, items = [], companyInfo = null) {
+/**
+ * طباعة فاتورة شراء بنفس تصميم الإيصال الحراري (افتراضي)، أو A4 عند تمرير { format: 'a4' }
+ */
+export async function printPurchaseInvoice(invoice, items = [], companyInfo = null, options = {}) {
   if (!invoice) return;
-  const html = buildPurchaseInvoiceHtml(invoice, items, companyInfo);
+  const docWithItems = { ...invoice, items };
+  const html =
+    options.format === 'a4'
+      ? buildPurchaseInvoiceHtml(invoice, items, companyInfo)
+      : buildThermalReceiptHtml(docWithItems, companyInfo, { kind: 'purchase' });
   await printHtmlSilently(html);
 }

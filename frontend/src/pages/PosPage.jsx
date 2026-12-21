@@ -128,31 +128,37 @@ const POS_STYLES = `
   gap: 14px;
 }
 
-/* الشريط العلوي: البحث + طرق الدفع + عدد الأصناف + إجمالي الفاتورة */
+/* الشريط العلوي: صف 1 (البحث + عدد الأصناف + إجمالي الفاتورة) | صف 2 (طرق الدفع بعرض كامل) */
 .df-pos-command-bar {
+  position: relative;
+  overflow: visible;
   background: var(--df-bg-surface);
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius-lg);
   padding: 10px 12px;
   margin-bottom: 12px;
-  display: grid;
-  grid-template-columns: minmax(250px, 1.15fr) minmax(300px, 1.2fr) auto;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  align-items: stretch;
   box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06);
 }
-.df-pos-cmd-search,
-.df-pos-cmd-pay {
+.df-pos-cmd-top {
+  overflow: visible;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) auto;
+  gap: 12px;
+  align-items: stretch;
+}
+.df-pos-cmd-search {
+  position: relative;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-}
-.df-pos-cmd-pay {
-  padding-right: 10px;
-  border-right: 1px solid var(--df-border-light);
+  gap: 5px;
 }
 .df-pos-search-form {
+  position: relative;
   display: flex;
   gap: 6px;
   align-items: stretch;
@@ -161,8 +167,19 @@ const POS_STYLES = `
   display: flex;
   align-items: stretch;
   gap: 8px;
-  padding-right: 10px;
+  padding-right: 12px;
   border-right: 1px solid var(--df-border-light);
+}
+.df-pos-cmd-pay {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--df-border-light);
+}
+.df-pos-cmd-pay-label {
+  white-space: nowrap;
+  margin-bottom: 0 !important;
 }
 .df-pos-kpi-count {
   min-width: 112px;
@@ -241,10 +258,11 @@ const POS_STYLES = `
 }
 .df-pos-kpi-total-sub.is-danger { color: #fecaca; }
 
-/* شبكة طرق الدفع */
+/* شبكة طرق الدفع: 6 أزرار في صف واحد بعرض الشريط */
 .df-pos-pay-grid {
+  flex: 1;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 6px;
 }
 .df-pos-pay-btn {
@@ -281,7 +299,83 @@ const POS_STYLES = `
   box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
 }
 
-/* التقسيم الرئيسي (الأصناف | الفاتورة) */
+/* قائمة منسدلة لنتائج البحث السريع من خانة الباركود */
+.df-pos-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 220;
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border-strong);
+  border-radius: var(--df-radius-lg);
+  box-shadow: var(--df-shadow-modal);
+  max-height: 300px;
+  overflow-y: auto;
+}
+.df-pos-dropdown-item {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--df-border-light);
+  background: transparent;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: right;
+  font-family: inherit;
+  cursor: pointer;
+}
+.df-pos-dropdown-item:last-child { border-bottom: 0; }
+.df-pos-dropdown-item:hover:not(:disabled) { background: var(--df-primary-soft); }
+.df-pos-dropdown-item:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* قائمة منسدلة للعملاء الحاليين */
+.df-pos-customer-wrap { position: relative; flex: 1; }
+.df-pos-customer-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 50;
+  background: var(--df-bg-surface);
+  border: 1px solid var(--df-border-strong);
+  border-radius: var(--df-radius-md);
+  box-shadow: var(--df-shadow-md);
+  max-height: 210px;
+  overflow-y: auto;
+}
+.df-pos-customer-option {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--df-border-light);
+  background: transparent;
+  padding: 7px 11px;
+  text-align: right;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--df-navy);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.df-pos-customer-option:last-child { border-bottom: 0; }
+.df-pos-customer-option:hover { background: var(--df-primary-soft); }
+
+/* التقسيم الرئيسي: السلة يميناً + الحساب والحفظ يساراً */
+.df-pos-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.95fr);
+  gap: 12px;
+  align-items: start;
+}
+.df-pos-checkout-sticky {
+  position: sticky;
+  top: 12px;
+}
 .df-pos-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.38fr) minmax(370px, 1fr);
@@ -437,7 +531,7 @@ const POS_STYLES = `
 .df-table tbody tr.is-out { background: #f8fafc; opacity: 0.6; }
 
 /* عمود السلة والحساب */
-.df-pos-cart-panel { position: sticky; top: 12px; }
+
 .df-pos-customer-bar {
   padding: 9px 12px;
   background: #f8fafc;
@@ -507,6 +601,35 @@ const POS_STYLES = `
   gap: 10px;
 }
 .df-pos-two-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.df-pos-extra-grid { display: grid; grid-template-columns: 0.9fr 1fr 1.25fr; gap: 6px; }
+@media (max-width: 520px) {
+  .df-pos-extra-grid { grid-template-columns: 1fr; }
+}
+.df-pos-delivery-box {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: var(--df-radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.df-pos-delivery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.df-pos-delivery-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0369a1;
+  cursor: pointer;
+}
 .df-pos-quick-cash { display: flex; flex-wrap: wrap; gap: 5px; }
 .df-pos-chip {
   border: 1px solid var(--df-border);
@@ -605,30 +728,32 @@ const POS_STYLES = `
 .df-pos-summary-total td { background: var(--df-navy) !important; color: #ffffff !important; font-weight: 800; }
 
 /* التجاوب مع الشاشات المتوسطة والصغيرة */
-@media (max-width: 1160px) {
-  .df-pos-command-bar { grid-template-columns: 1fr 1fr; }
-  .df-pos-cmd-kpis {
-    grid-column: 1 / -1;
-    padding-right: 0;
-    border-right: 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--df-border-light);
-    justify-content: flex-end;
-  }
-}
 @media (max-width: 1040px) {
   .df-pos-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 720px) {
-  .df-pos-command-bar { grid-template-columns: 1fr; }
-  .df-pos-cmd-pay {
+@media (max-width: 960px) {
+  .df-pos-cmd-top {
+    grid-template-columns: 1fr;
+  }
+  .df-pos-cmd-kpis {
     padding-right: 0;
     border-right: 0;
     padding-top: 8px;
     border-top: 1px solid var(--df-border-light);
+    justify-content: stretch;
   }
-  .df-pos-cmd-kpis { justify-content: stretch; }
-  .df-pos-kpi-count, .df-pos-kpi-total { flex: 1; min-width: 0; }
+  .df-pos-kpi-count, .df-pos-kpi-total {
+    flex: 1;
+    min-width: 0;
+  }
+  .df-pos-cmd-pay {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .df-pos-pay-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 `;
 
@@ -688,6 +813,11 @@ function PosCommandBar({
   searchInputRef,
   searchTerm,
   onSearchChange,
+  showSearchDropdown,
+  dropdownProducts,
+  onPickDropdownProduct,
+  showCatalog,
+  onToggleCatalog,
   onSearchSubmit,
   onRefreshProducts,
   loadingProducts,
@@ -697,6 +827,8 @@ function PosCommandBar({
   totalCartUnits,
   finalTotal,
   discountValue,
+  deliveryFeeValue,
+  extraChargeAmount,
   isCreditMode,
   isPartialMode,
   partialRemaining,
@@ -704,39 +836,125 @@ function PosCommandBar({
 }) {
   return (
     <section className="df-pos-command-bar">
-      {/* 1. إدخال الأصناف / الباركود */}
-      <div className="df-pos-cmd-search">
-        <label className="df-label" style={{ marginBottom: 0 }}>
-          إدخال صنف / باركود (F2)
-        </label>
-        <form onSubmit={onSearchSubmit} className="df-pos-search-form">
-          <div className="df-input-wrap">
-            <span className="df-input-icon">
-              <Search size={16} />
-            </span>
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchTerm}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="امسح الباركود أو ابحث باسم الصنف..."
-              className="df-input df-input-with-icon"
-            />
+      {/* الصف الأول: مكان مسح الباركود + عدد الأصناف + إجمالي الفاتورة */}
+      <div className="df-pos-cmd-top">
+        <div className="df-pos-cmd-search">
+          <label className="df-label" style={{ marginBottom: 0 }}>
+            إدخال صنف / باركود (F2)
+          </label>
+          <form onSubmit={onSearchSubmit} className="df-pos-search-form">
+            <div className="df-input-wrap">
+              <span className="df-input-icon">
+                <Search size={16} />
+              </span>
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchTerm}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="امسح الباركود أو ابحث باسم الصنف..."
+                className="df-input df-input-with-icon"
+              />
+            </div>
+            <button type="submit" className="df-btn df-btn-primary">
+              <Plus size={15} /> إضافة
+            </button>
+            <button type="button" onClick={onRefreshProducts} title="تحديث المخزون" className="df-btn">
+              <RefreshCw size={15} className={loadingProducts ? 'df-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleCatalog}
+              className={`df-btn ${showCatalog ? 'df-btn-soft-primary' : ''}`}
+              title="إظهار أو إخفاء كتالوج الأصناف"
+            >
+              <LayoutGrid size={15} /> {showCatalog ? 'إخفاء الكتالوج' : 'الكتالوج'}
+            </button>
+
+          {showSearchDropdown && searchTerm.trim() && (
+            <div className="df-pos-dropdown" role="listbox">
+              {dropdownProducts.length === 0 ? (
+                <div style={{ padding: '10px 12px', fontSize: 12, color: '#64748b' }}>
+                  لا توجد أصناف مطابقة لـ &ldquo;{searchTerm.trim()}&rdquo;
+                </div>
+              ) : (
+                dropdownProducts.slice(0, 8).map((product) => {
+                  const price = getProductPrice(product);
+                  const stock = getProductStock(product);
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      disabled={stock <= 0}
+                      onClick={() => onPickDropdownProduct(product)}
+                      className="df-pos-dropdown-item"
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, color: '#1b2a4a', fontSize: 12.5 }}>
+                          {product.name}
+                        </div>
+                        <div className="df-mono" style={{ fontSize: 10.5, color: '#64748b' }}>
+                          {product.barcode || 'بدون باركود'}
+                        </div>
+                      </div>
+                      <div className="df-num" style={{ textAlign: 'left' }}>
+                        <div style={{ fontWeight: 800, color: '#0b74de' }}>
+                          {formatMoney(price, currency)}
+                        </div>
+                        <div style={{ fontSize: 10.5, color: stock <= 0 ? '#dc2626' : '#15803d' }}>
+                          {stock <= 0 ? 'نفد' : `متاح ${formatQty(stock)}`}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+          </form>
+        </div>
+
+        <div className="df-pos-cmd-kpis">
+          <div className="df-pos-kpi-count df-num">
+            <span className="df-pos-kpi-count-label">عدد الأصناف</span>
+            <span className="df-pos-kpi-count-val">{uniqueItemsCount}</span>
+            <span className="df-pos-kpi-count-sub">الكميات: {formatQty(totalCartUnits)}</span>
           </div>
-          <button type="submit" className="df-btn df-btn-primary">
-            <Plus size={15} /> إضافة
-          </button>
-          <button type="button" onClick={onRefreshProducts} title="تحديث المخزون" className="df-btn">
-            <RefreshCw size={15} className={loadingProducts ? 'df-spin' : ''} />
-          </button>
-        </form>
+
+          <div
+            className={`df-pos-kpi-total df-num ${
+              isCreditMode ? 'is-credit' : isPartialMode ? 'is-partial' : ''
+            }`}
+          >
+            <span className="df-pos-kpi-total-label">إجمالي الفاتورة</span>
+            <span className="df-pos-kpi-total-val">
+              {formatMoney(finalTotal)}
+              <span className="df-pos-kpi-total-unit">{currency}</span>
+            </span>
+            {isCreditMode ? (
+              <span className="df-pos-kpi-total-sub is-danger">آجل بالكامل</span>
+            ) : isPartialMode ? (
+              <span className="df-pos-kpi-total-sub">
+                المتبقي: {formatMoney(partialRemaining, currency)}
+              </span>
+            ) : discountValue > 0 || deliveryFeeValue > 0 || extraChargeAmount > 0 ? (
+              <span className="df-pos-kpi-total-sub">
+                {[
+                  discountValue > 0 ? `خصم ${formatMoney(discountValue)}` : '',
+                  deliveryFeeValue > 0 ? `توصيل ${formatMoney(deliveryFeeValue)}` : '',
+                  extraChargeAmount > 0 ? `إضافات ${formatMoney(extraChargeAmount)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </span>
+            ) : null}
+          </div>
+        </div>
       </div>
 
-      {/* 2. طرق الدفع الستة */}
+      {/* الصف الثاني: شريط طرق الدفع بعرض كامل أسفل البحث والإجماليات */}
       <div className="df-pos-cmd-pay">
-        <label className="df-label" style={{ marginBottom: 0 }}>
-          طريقة الدفع
-        </label>
+        <label className="df-label df-pos-cmd-pay-label">طريقة الدفع:</label>
         <div className="df-pos-pay-grid">
           {PAYMENT_MODES.map(({ id, label, Icon }) => (
             <button
@@ -751,38 +969,6 @@ function PosCommandBar({
               <span>{label}</span>
             </button>
           ))}
-        </div>
-      </div>
-
-      {/* 3. عدد الأصناف وإجمالي الفاتورة */}
-      <div className="df-pos-cmd-kpis">
-        <div className="df-pos-kpi-count df-num">
-          <span className="df-pos-kpi-count-label">عدد الأصناف</span>
-          <span className="df-pos-kpi-count-val">{uniqueItemsCount}</span>
-          <span className="df-pos-kpi-count-sub">الكميات: {formatQty(totalCartUnits)}</span>
-        </div>
-
-        <div
-          className={`df-pos-kpi-total df-num ${
-            isCreditMode ? 'is-credit' : isPartialMode ? 'is-partial' : ''
-          }`}
-        >
-          <span className="df-pos-kpi-total-label">إجمالي الفاتورة</span>
-          <span className="df-pos-kpi-total-val">
-            {formatMoney(finalTotal)}
-            <span className="df-pos-kpi-total-unit">{currency}</span>
-          </span>
-          {isCreditMode ? (
-            <span className="df-pos-kpi-total-sub is-danger">آجل بالكامل</span>
-          ) : isPartialMode ? (
-            <span className="df-pos-kpi-total-sub">
-              المتبقي: {formatMoney(partialRemaining, currency)}
-            </span>
-          ) : discountValue > 0 ? (
-            <span className="df-pos-kpi-total-sub">
-              بعد خصم {formatMoney(discountValue, currency)}
-            </span>
-          ) : null}
         </div>
       </div>
     </section>
@@ -981,55 +1167,26 @@ function ProductCatalogPanel({
   );
 }
 
-function CartPanel({
+function CartItemsPanel({
   cart,
   uniqueItemsCount,
   totalCartUnits,
   customerInputRef,
   customerName,
   onCustomerChange,
+  customerSuggestions,
+  showCustomerMenu,
+  onToggleCustomerMenu,
+  onSelectCustomer,
   needsNamedCustomer,
   onClearCart,
   onUpdateQty,
   onSetDirectQty,
   onRemoveItem,
-  discount,
-  onDiscountChange,
-  discountValue,
-  paidAmount,
-  onPaidAmountChange,
-  isCashMode,
-  isCreditMode,
-  isPartialMode,
-  partialMethod,
-  onPartialMethodChange,
-  partialPaidNumeric,
-  partialRemaining,
-  hasPaidInput,
-  changeDue,
-  subtotal,
-  finalTotal,
-  savingAction,
-  onHold,
-  onSave,
   currency,
 }) {
-  const paidLabel = isPartialMode
-    ? `المسدد الآن (${currency})`
-    : isCreditMode
-    ? 'المدفوع (آجل)'
-    : 'المدفوع نقداً';
-
-  const paidPlaceholder = isCreditMode
-    ? '0.00 (كامل الفاتورة آجل)'
-    : isPartialMode
-    ? 'أدخل الجزء المسدد...'
-    : isCashMode
-    ? formatMoney(finalTotal)
-    : 'مطابق للصافي';
-
   return (
-    <aside className="df-panel df-pos-cart-panel">
+    <section className="df-panel">
       <div className="df-panel-header">
         <h2 className="df-panel-title">
           <ShoppingCart size={16} color="#38bdf8" />
@@ -1048,23 +1205,50 @@ function CartPanel({
         )}
       </div>
 
-      {/* بيانات العميل */}
+      {/* خانة العميل المنسدلة بأسماء العملاء الحاليين */}
       <div className="df-pos-customer-bar">
-        <div className="df-input-wrap">
-          <span className="df-input-icon">
-            <User size={15} />
-          </span>
-          <input
-            ref={customerInputRef}
-            type="text"
-            value={customerName}
-            onChange={(e) => onCustomerChange(e.target.value)}
-            placeholder="اسم العميل (افتراضي: عميل نقدي)"
-            className={`df-input df-input-with-icon ${
-              needsNamedCustomer ? 'df-pos-input-required' : ''
-            }`}
-          />
+        <div className="df-pos-customer-wrap">
+          <div className="df-input-wrap">
+            <span className="df-input-icon">
+              <User size={15} />
+            </span>
+            <input
+              ref={customerInputRef}
+              type="text"
+              value={customerName}
+              onFocus={() => onToggleCustomerMenu(true)}
+              onBlur={() => setTimeout(() => onToggleCustomerMenu(false), 160)}
+              onChange={(e) => {
+                onCustomerChange(e.target.value);
+                onToggleCustomerMenu(true);
+              }}
+              placeholder="اختر عميلاً حالياً أو اكتب اسم عميل جديد..."
+              className={`df-input df-input-with-icon ${
+                needsNamedCustomer ? 'df-pos-input-required' : ''
+              }`}
+            />
+          </div>
+
+          {showCustomerMenu && customerSuggestions.length > 0 && (
+            <div className="df-pos-customer-menu" role="listbox">
+              {customerSuggestions.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSelectCustomer(name);
+                  }}
+                  className="df-pos-customer-option"
+                >
+                  <span>{name}</span>
+                  <span style={{ fontSize: 10.5, color: '#64748b' }}>اختيار</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
+
         {needsNamedCustomer && (
           <div className="df-hint is-warning" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <ShieldAlert size={13} />
@@ -1074,7 +1258,7 @@ function CartPanel({
       </div>
 
       {/* جدول بنود السلة */}
-      <div className="df-pos-cart-scroll">
+      <div className="df-pos-cart-scroll" style={{ maxHeight: '52vh' }}>
         {cart.length === 0 ? (
           <div className="df-empty">
             <Receipt size={32} />
@@ -1137,9 +1321,113 @@ function CartPanel({
           </table>
         )}
       </div>
+    </section>
+  );
+}
 
-      {/* الحساب والدفع */}
+function CheckoutPanel({
+  cart,
+  uniqueItemsCount,
+  totalCartUnits,
+  discount,
+  onDiscountChange,
+  discountValue,
+  deliveryFee,
+  onDeliveryFeeChange,
+  deliveryFeeValue,
+  deliveryPaidFromDrawer,
+  onDeliveryPaidFromDrawerChange,
+  extraChargeRate,
+  onExtraChargeRateChange,
+  extraChargeValue,
+  onExtraChargeValueChange,
+  extraChargeName,
+  onExtraChargeNameChange,
+  extraChargeAmount,
+  paidAmount,
+  onPaidAmountChange,
+  isCashMode,
+  isCreditMode,
+  isPartialMode,
+  partialMethod,
+  onPartialMethodChange,
+  partialPaidNumeric,
+  partialRemaining,
+  hasPaidInput,
+  changeDue,
+  subtotal,
+  finalTotal,
+  savingAction,
+  onHold,
+  onSave,
+  currency,
+}) {
+  const paidLabel = isPartialMode
+    ? `المسدد الآن (${currency})`
+    : isCreditMode
+    ? 'المدفوع (آجل)'
+    : 'المدفوع نقداً';
+
+  const paidPlaceholder = isCreditMode
+    ? '0.00 (كامل الفاتورة آجل)'
+    : isPartialMode
+    ? 'أدخل الجزء المسدد...'
+    : isCashMode
+    ? formatMoney(finalTotal)
+    : 'مطابق للصافي';
+
+  return (
+    <aside className="df-panel df-pos-checkout-sticky">
+      <div className="df-panel-header is-light">
+        <h3 className="df-panel-title">
+          <Calculator size={16} color="#0b74de" />
+          الحساب والاعتماد
+        </h3>
+        <span className="df-badge df-badge-info df-num">{formatMoney(finalTotal, currency)}</span>
+      </div>
+
       <div className="df-pos-checkout-body">
+        {/* أزرار التنفيذ في الأعلى لسهولة الوصول دون تمرير */}
+        <div className="df-pos-submit-grid">
+          <button type="button" onClick={onHold} disabled={Boolean(savingAction)} className="df-btn df-btn-warning">
+            <Pause size={15} /> تعليق
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave(false)}
+            disabled={Boolean(savingAction) || cart.length === 0}
+            className="df-btn df-btn-success df-pos-action-lg"
+            title="حفظ الفاتورة وإغلاقها (F9)"
+          >
+            {savingAction === 'save' ? (
+              <>
+                <RefreshCw size={15} className="df-spin" /> حفظ...
+              </>
+            ) : (
+              <>
+                <Save size={15} /> حفظ
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave(true)}
+            disabled={Boolean(savingAction) || cart.length === 0}
+            className="df-btn df-btn-primary df-pos-action-lg"
+            title="حفظ الفاتورة وإرسالها مباشرة إلى الطابعة الافتراضية (F10)"
+          >
+            {savingAction === 'print' ? (
+              <>
+                <RefreshCw size={15} className="df-spin" /> طباعة...
+              </>
+            ) : (
+              <>
+                <Printer size={15} /> طباعة
+              </>
+            )}
+          </button>
+        </div>
+
         <div className="df-pos-two-cols">
           <div>
             <label className="df-label">الخصم ({currency})</label>
@@ -1165,6 +1453,112 @@ function CartPanel({
               placeholder={paidPlaceholder}
               className="df-input df-num"
             />
+          </div>
+        </div>
+
+        {/* مصاريف التوصيل */}
+        <div className="df-pos-delivery-box">
+          <div className="df-pos-delivery-head">
+            <label className="df-label" style={{ marginBottom: 0, color: '#0369a1' }}>
+              مصاريف التوصيل ({currency})
+            </label>
+            <div className="df-pos-quick-cash">
+              {[0, 20, 25].map((fee) => (
+                <button
+                  key={fee}
+                  type="button"
+                  className="df-pos-chip df-num"
+                  onClick={() => onDeliveryFeeChange(fee === 0 ? '' : String(fee))}
+                >
+                  {fee === 0 ? 'بدون' : `${fee} ${currency}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <input
+            type="number"
+            step="any"
+            min="0"
+            value={deliveryFee}
+            onChange={(e) => onDeliveryFeeChange(e.target.value)}
+            placeholder="0.00"
+            className="df-input df-num"
+          />
+
+          {deliveryFeeValue > 0 && (
+            <label className="df-pos-delivery-check">
+              <input
+                type="checkbox"
+                checked={deliveryPaidFromDrawer}
+                onChange={(e) => onDeliveryPaidFromDrawerChange(e.target.checked)}
+                style={{ width: 15, height: 15, cursor: 'pointer' }}
+              />
+              دُفع نقداً للمندوب من الدرج (يُخصم عند إغلاق الوردية)
+            </label>
+          )}
+        </div>
+
+        {/* مصاريف إضافية (نسبة / قيمة / اسم الإضافة) */}
+        <div className="df-pos-delivery-box" style={{ background: '#f8fafc', borderColor: '#cbd5e1' }}>
+          <div className="df-pos-delivery-head">
+            <label className="df-label" style={{ marginBottom: 0, color: '#1b2a4a' }}>
+              إضافة / ضريبة / مصاريف إضافية
+            </label>
+            <div className="df-pos-quick-cash">
+              {[0, 5, 14].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className="df-pos-chip df-num"
+                  onClick={() => {
+                    onExtraChargeRateChange(pct === 0 ? '' : String(pct));
+                    if (pct > 0 && !extraChargeName.trim()) {
+                      onExtraChargeNameChange('ضريبة');
+                    }
+                  }}
+                >
+                  {pct === 0 ? 'بدون' : `${pct}%`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="df-pos-extra-grid">
+            <div>
+              <label className="df-label" style={{ fontSize: 10.5 }}>إضافة بنسبة %</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={extraChargeRate}
+                onChange={(e) => onExtraChargeRateChange(e.target.value)}
+                placeholder="0%"
+                className="df-input df-num"
+              />
+            </div>
+            <div>
+              <label className="df-label" style={{ fontSize: 10.5 }}>إضافة قيمة ({currency})</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={extraChargeValue}
+                onChange={(e) => onExtraChargeValueChange(e.target.value)}
+                placeholder="0.00"
+                className="df-input df-num"
+              />
+            </div>
+            <div>
+              <label className="df-label" style={{ fontSize: 10.5 }}>اسم الإضافة</label>
+              <input
+                type="text"
+                value={extraChargeName}
+                onChange={(e) => onExtraChargeNameChange(e.target.value)}
+                placeholder="مثال: ضريبة / خدمة"
+                className="df-input"
+              />
+            </div>
           </div>
         </div>
 
@@ -1256,6 +1650,23 @@ function CartPanel({
               <strong>- {formatMoney(discountValue, currency)}</strong>
             </div>
           )}
+          {deliveryFeeValue > 0 && (
+            <div className="df-pos-total-row" style={{ color: '#0369a1', fontWeight: 700 }}>
+              <span>
+                مصاريف التوصيل {deliveryPaidFromDrawer ? '(من الدرج)' : ''}
+              </span>
+              <strong>+ {formatMoney(deliveryFeeValue, currency)}</strong>
+            </div>
+          )}
+          {extraChargeAmount > 0 && (
+            <div className="df-pos-total-row" style={{ color: '#1b2a4a', fontWeight: 700 }}>
+              <span>
+                {extraChargeName.trim() || 'إضافة'}
+                {Number(extraChargeRate || 0) > 0 ? ` (${Number(extraChargeRate)}%)` : ''}
+              </span>
+              <strong>+ {formatMoney(extraChargeAmount, currency)}</strong>
+            </div>
+          )}
           <div className="df-pos-total-row df-pos-net-row">
             <span>الصافي المطلوب</span>
             <span className="df-pos-net-val">{formatMoney(finalTotal, currency)}</span>
@@ -1286,46 +1697,6 @@ function CartPanel({
           )}
         </div>
 
-        {/* أزرار التنفيذ: تعليق + حفظ + طباعة مباشرة */}
-        <div className="df-pos-submit-grid">
-          <button type="button" onClick={onHold} disabled={Boolean(savingAction)} className="df-btn df-btn-warning">
-            <Pause size={15} /> تعليق
-          </button>
-          <button
-            type="button"
-            onClick={() => onSave(false)}
-            disabled={Boolean(savingAction) || cart.length === 0}
-            className="df-btn df-btn-success df-pos-action-lg"
-            title="حفظ الفاتورة وإغلاقها (F9)"
-          >
-            {savingAction === 'save' ? (
-              <>
-                <RefreshCw size={15} className="df-spin" /> جاري الحفظ...
-              </>
-            ) : (
-              <>
-                <Save size={15} /> حفظ
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onSave(true)}
-            disabled={Boolean(savingAction) || cart.length === 0}
-            className="df-btn df-btn-primary df-pos-action-lg"
-            title="حفظ الفاتورة وإرسالها مباشرة إلى الطابعة الافتراضية (F10)"
-          >
-            {savingAction === 'print' ? (
-              <>
-                <RefreshCw size={15} className="df-spin" /> جاري الطباعة...
-              </>
-            ) : (
-              <>
-                <Printer size={15} /> طباعة
-              </>
-            )}
-          </button>
-        </div>
         <div className="df-pos-shortcut-hint">
           اختصارات: F2 البحث • F8 تعليق • F9 حفظ وإغلاق • F10 حفظ وطباعة مباشرة
         </div>
@@ -1483,6 +1854,12 @@ function CloseShiftSummaryModal({ summary, onClose, currency }) {
                   <td style={{ color: '#b91c1c' }}>مرتجعات نقدية</td>
                   <td style={{ color: '#b91c1c' }}>- {formatMoney(summary.cash_returns, currency)}</td>
                 </tr>
+                {Number(summary.delivery_cash_paid || 0) > 0 && (
+                  <tr>
+                    <td style={{ color: '#0369a1' }}>مصاريف توصيل (مدفوعة من الدرج)</td>
+                    <td style={{ color: '#0369a1' }}>- {formatMoney(summary.delivery_cash_paid, currency)}</td>
+                  </tr>
+                )}
                 <tr>
                   <td><strong>النقدية المتوقعة بالدرج</strong></td>
                   <td><strong>{formatMoney(summary.expected_cash, currency)}</strong></td>
@@ -1712,14 +2089,23 @@ export default function PosPage() {
   const [companyInfo, setCompanyInfo] = useState(null);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
   const [stockFilter, setStockFilter] = useState('all'); // all | in_stock | low
   const [viewMode, setViewMode] = useState('grid'); // grid | table
+  const [customerNames, setCustomerNames] = useState(['عميل نقدي']);
+  const [showCustomerMenu, setShowCustomerMenu] = useState(false);
 
   const [cart, setCart] = useState([]);
   const [customerName, setCustomerName] = useState('عميل نقدي');
   const [paymentMode, setPaymentMode] = useState('cash'); // cash | visa | instapay | wallet | credit | partial
   const [partialMethod, setPartialMethod] = useState('cash');
   const [discount, setDiscount] = useState('');
+  const [deliveryFee, setDeliveryFee] = useState('');
+  const [deliveryPaidFromDrawer, setDeliveryPaidFromDrawer] = useState(false);
+  const [extraChargeRate, setExtraChargeRate] = useState('');
+  const [extraChargeValue, setExtraChargeValue] = useState('');
+  const [extraChargeName, setExtraChargeName] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
   const [savingAction, setSavingAction] = useState(null); // null | 'save' | 'print'
 
@@ -1762,6 +2148,11 @@ export default function PosPage() {
     setCart([]);
     setCustomerName('عميل نقدي');
     setDiscount('');
+    setDeliveryFee('');
+    setDeliveryPaidFromDrawer(false);
+    setExtraChargeRate('');
+    setExtraChargeValue('');
+    setExtraChargeName('');
     setPaidAmount('');
     setPaymentMode('cash');
     setPartialMethod('cash');
@@ -1828,6 +2219,20 @@ export default function PosPage() {
       setInitializing(false);
     };
     init();
+
+    // جلب أسماء العملاء السابقين للقائمة المنسدلة (دون تعطيل الشاشة إذا فشل)
+    api
+      .get('/pos/sales', { params: { limit: 150 }, skipAuthRedirect: true })
+      .then((rows) => {
+        if (!Array.isArray(rows)) return;
+        const set = new Set(['عميل نقدي']);
+        rows.forEach((r) => {
+          const n = String(r?.customer_name || '').trim();
+          if (n) set.add(n);
+        });
+        setCustomerNames(Array.from(set));
+      })
+      .catch(() => {});
 
     // جلب بيانات الشركة بصمت لطباعة الاسم والشعار والعنوان والرقم الضريبي على الإيصال
     api
@@ -2023,7 +2428,20 @@ export default function PosPage() {
     cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0).toFixed(3)
   );
   const discountValue = Number(discount || 0);
-  const finalTotal = Math.max(0, Number((subtotal - discountValue).toFixed(2)));
+  const deliveryFeeValue = Number(deliveryFee || 0);
+  const safeDeliveryFee = Number.isFinite(deliveryFeeValue) && deliveryFeeValue > 0 ? deliveryFeeValue : 0;
+  const extraRateRaw = extraChargeRate === '' ? 0 : Number(extraChargeRate);
+  const extraValRaw = extraChargeValue === '' ? 0 : Number(extraChargeValue);
+  const safeExtraRate = Number.isFinite(extraRateRaw) && extraRateRaw > 0 ? extraRateRaw : 0;
+  const safeExtraVal = Number.isFinite(extraValRaw) && extraValRaw > 0 ? extraValRaw : 0;
+  const baseAfterDiscount = Math.max(0, subtotal - discountValue);
+  const extraChargeAmount = Number(
+    (safeExtraVal + (baseAfterDiscount * safeExtraRate) / 100).toFixed(2)
+  );
+  const finalTotal = Math.max(
+    0,
+    Number((baseAfterDiscount + safeDeliveryFee + extraChargeAmount).toFixed(2))
+  );
 
   const isCreditMode = paymentMode === 'credit';
   const isPartialMode = paymentMode === 'partial';
@@ -2051,6 +2469,12 @@ export default function PosPage() {
       }
       if (discountValue > subtotal) {
         return showAlert('error', 'قيمة الخصم لا يمكن أن تتجاوز الإجمالي الفرعي');
+      }
+      if (!Number.isFinite(deliveryFeeValue) || deliveryFeeValue < 0) {
+        return showAlert('error', 'قيمة مصاريف التوصيل غير صالحة');
+      }
+      if (!Number.isFinite(extraRateRaw) || extraRateRaw < 0 || !Number.isFinite(extraValRaw) || extraValRaw < 0) {
+        return showAlert('error', 'قيمة أو نسبة الإضافة غير صالحة');
       }
 
       if ((isCreditMode || isPartialMode) && (!trimmedCustomer || trimmedCustomer === 'عميل نقدي')) {
@@ -2091,13 +2515,30 @@ export default function PosPage() {
           customer_name: trimmedCustomer || 'عميل نقدي',
           items: cart.map((item) => ({ product_id: item.id, quantity: item.quantity })),
           discount: discountValue,
+          delivery_fee: safeDeliveryFee,
+          delivery_paid_from_drawer: safeDeliveryFee > 0 ? Boolean(deliveryPaidFromDrawer) : false,
+          extra_charge_name: extraChargeAmount > 0 ? (extraChargeName.trim() || 'إضافة') : '',
+          extra_charge_rate: safeExtraRate,
+          extra_charge_value: safeExtraVal,
+          extra_charge_amount: extraChargeAmount,
           payment_method: isPartialMode ? partialMethod : paymentMode,
           is_partial: isPartialMode,
           partial_method: isPartialMode ? partialMethod : undefined,
           paid_amount: payloadPaidAmount,
         });
 
-        const savedInvoice = data?.invoice || data;
+        const rawSaved = data?.invoice || data;
+        const savedInvoice = {
+          ...rawSaved,
+          extra_charge_name: rawSaved?.extra_charge_name || (extraChargeAmount > 0 ? (extraChargeName.trim() || 'إضافة') : ''),
+          extra_charge_rate: rawSaved?.extra_charge_rate ?? safeExtraRate,
+          extra_charge_amount: rawSaved?.extra_charge_amount ?? extraChargeAmount,
+        };
+        if (trimmedCustomer) {
+          setCustomerNames((prev) =>
+            prev.includes(trimmedCustomer) ? prev : [trimmedCustomer, ...prev]
+          );
+        }
         resetAndCloseInvoice();
         fetchProducts();
 
@@ -2125,8 +2566,17 @@ export default function PosPage() {
     [
       activeShift,
       cart,
+      deliveryFeeValue,
+      deliveryPaidFromDrawer,
       discountValue,
+      extraChargeAmount,
+      extraChargeName,
+      extraRateRaw,
+      extraValRaw,
+      safeExtraRate,
+      safeExtraVal,
       fetchProducts,
+      safeDeliveryFee,
       finalTotal,
       hasPaidInput,
       isCreditMode,
@@ -2268,6 +2718,22 @@ export default function PosPage() {
     return p.name?.toLowerCase().includes(q) || (p.barcode && String(p.barcode).toLowerCase().includes(q));
   });
 
+  const dropdownProducts = searchTerm.trim()
+    ? products.filter((p) => {
+        const q = searchTerm.trim().toLowerCase();
+        return (
+          p.name?.toLowerCase().includes(q) ||
+          (p.barcode && String(p.barcode).toLowerCase().includes(q))
+        );
+      })
+    : [];
+
+  const customerSuggestions = customerNames.filter((name) => {
+    const q = customerName.trim().toLowerCase();
+    if (!q || q === 'عميل نقدي') return true;
+    return name.toLowerCase().includes(q);
+  });
+
   const inStockCount = products.filter((p) => getProductStock(p) > 0).length;
   const lowStockCount = products.filter((p) => {
     const s = getProductStock(p);
@@ -2383,8 +2849,24 @@ export default function PosPage() {
           <PosCommandBar
             searchInputRef={searchInputRef}
             searchTerm={searchTerm}
-            onSearchChange={setSearchTerm}
-            onSearchSubmit={handleBarcodeSubmit}
+            onSearchChange={(val) => {
+              setSearchTerm(val);
+              setShowSearchDropdown(Boolean(val.trim()));
+            }}
+            showSearchDropdown={showSearchDropdown}
+            dropdownProducts={dropdownProducts}
+            onPickDropdownProduct={(product) => {
+              addToCart(product);
+              setSearchTerm('');
+              setShowSearchDropdown(false);
+              searchInputRef.current?.focus();
+            }}
+            showCatalog={showCatalog}
+            onToggleCatalog={() => setShowCatalog((prev) => !prev)}
+            onSearchSubmit={(e) => {
+              setShowSearchDropdown(false);
+              handleBarcodeSubmit(e);
+            }}
             onRefreshProducts={fetchProducts}
             loadingProducts={loadingProducts}
             paymentMode={paymentMode}
@@ -2392,47 +2874,81 @@ export default function PosPage() {
               setPaymentMode(mode);
               setPaidAmount('');
               if (mode !== 'partial') setPartialMethod('cash');
+              const isElectronic = mode === 'visa' || mode === 'instapay' || mode === 'wallet';
+              setDeliveryPaidFromDrawer(isElectronic);
             }}
             uniqueItemsCount={uniqueItemsCount}
             totalCartUnits={totalCartUnits}
             finalTotal={finalTotal}
             discountValue={discountValue}
+            deliveryFeeValue={safeDeliveryFee}
+            extraChargeAmount={extraChargeAmount}
             isCreditMode={isCreditMode}
             isPartialMode={isPartialMode}
             partialRemaining={partialRemaining}
             currency={currency}
           />
 
-          <div className="df-pos-grid">
-            <ProductCatalogPanel
-              totalProducts={products.length}
-              inStockCount={inStockCount}
-              lowStockCount={lowStockCount}
-              filteredProducts={filteredProducts}
-              stockFilter={stockFilter}
-              onStockFilterChange={setStockFilter}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
-              loading={loadingProducts}
-              onAddToCart={addToCart}
-              currency={currency}
-            />
+          <div className="df-pos-workspace">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <CartItemsPanel
+                cart={cart}
+                uniqueItemsCount={uniqueItemsCount}
+                totalCartUnits={totalCartUnits}
+                customerInputRef={customerInputRef}
+                customerName={customerName}
+                onCustomerChange={setCustomerName}
+                customerSuggestions={customerSuggestions}
+                showCustomerMenu={showCustomerMenu}
+                onToggleCustomerMenu={setShowCustomerMenu}
+                onSelectCustomer={(name) => {
+                  setCustomerName(name);
+                  setShowCustomerMenu(false);
+                }}
+                needsNamedCustomer={needsNamedCustomer}
+                onClearCart={() => setCart([])}
+                onUpdateQty={updateQuantity}
+                onSetDirectQty={setDirectQuantity}
+                onRemoveItem={removeFromCart}
+                currency={currency}
+              />
 
-            <CartPanel
+              {showCatalog && (
+                <ProductCatalogPanel
+                  totalProducts={products.length}
+                  inStockCount={inStockCount}
+                  lowStockCount={lowStockCount}
+                  filteredProducts={filteredProducts}
+                  stockFilter={stockFilter}
+                  onStockFilterChange={setStockFilter}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  loading={loadingProducts}
+                  onAddToCart={addToCart}
+                  currency={currency}
+                />
+              )}
+            </div>
+
+            <CheckoutPanel
               cart={cart}
               uniqueItemsCount={uniqueItemsCount}
               totalCartUnits={totalCartUnits}
-              customerInputRef={customerInputRef}
-              customerName={customerName}
-              onCustomerChange={setCustomerName}
-              needsNamedCustomer={needsNamedCustomer}
-              onClearCart={() => setCart([])}
-              onUpdateQty={updateQuantity}
-              onSetDirectQty={setDirectQuantity}
-              onRemoveItem={removeFromCart}
               discount={discount}
               onDiscountChange={setDiscount}
               discountValue={discountValue}
+              deliveryFee={deliveryFee}
+              onDeliveryFeeChange={setDeliveryFee}
+              deliveryFeeValue={safeDeliveryFee}
+              deliveryPaidFromDrawer={deliveryPaidFromDrawer}
+              onDeliveryPaidFromDrawerChange={setDeliveryPaidFromDrawer}
+              extraChargeRate={extraChargeRate}
+              onExtraChargeRateChange={setExtraChargeRate}
+              extraChargeValue={extraChargeValue}
+              onExtraChargeValueChange={setExtraChargeValue}
+              extraChargeName={extraChargeName}
+              onExtraChargeNameChange={setExtraChargeName}
+              extraChargeAmount={extraChargeAmount}
               paidAmount={paidAmount}
               onPaidAmountChange={setPaidAmount}
               isCashMode={isCashMode}
@@ -2452,6 +2968,8 @@ export default function PosPage() {
               currency={currency}
             />
           </div>
+
+
         </>
       )}
 

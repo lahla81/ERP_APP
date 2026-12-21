@@ -5,15 +5,11 @@ import {
   Trash2,
   CheckCircle,
   RefreshCw,
-  Search,
   Building2,
-  Calendar,
-  Eye,
   Printer,
   X,
   ShieldAlert,
   Check,
-  FileText,
   Package,
   ChevronDown,
   ChevronUp,
@@ -22,109 +18,87 @@ import {
   LayoutGrid,
   List,
   AlertTriangle,
+  Save,
+  Banknote,
+  CreditCard,
+  Smartphone,
+  Wallet,
+  Clock,
+  DollarSign,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
   formatDateOnly,
-  formatDateTime,
   formatMoney,
   formatQty,
   resolveAssetUrl,
 } from '../utils/format';
-import {
-  getDaysUntilExpiry,
-  getExpiryBadge,
-  isValidDateString,
-} from '../utils/expiry';
+import { getDaysUntilExpiry, getExpiryBadge, isValidDateString } from '../utils/expiry';
 import { printPurchaseInvoice } from '../utils/print';
+import {
+  InvoiceCommandBar,
+  InvoiceTotalsBox,
+  SHARED_INVOICE_STYLES,
+} from '../components/InvoiceShared';
 
-/* --------------------------------------------------------------------------
-   1. تنسيقات خاصة بشاشة المشتريات فقط
-      (الأزرار، الجداول، اللوحات، البطاقات، الشارات، التنبيهات، والنوافذ من daftra.css)
-   -------------------------------------------------------------------------- */
+const PAYMENT_MODES = [
+  { id: 'cash', label: 'نقدي', Icon: Banknote },
+  { id: 'visa', label: 'فيزا', Icon: CreditCard },
+  { id: 'instapay', label: 'إنستاباي', Icon: Smartphone },
+  { id: 'wallet', label: 'محفظة', Icon: Wallet },
+  { id: 'credit', label: 'الأجل', Icon: Clock },
+  { id: 'partial', label: 'سداد', Icon: DollarSign },
+];
+
 const PURCHASES_STYLES = `
+${SHARED_INVOICE_STYLES}
 .df-pur-supplier-grid {
   display: grid;
   grid-template-columns: minmax(180px, 1.2fr) minmax(150px, 0.9fr) minmax(180px, 1.2fr) auto;
   gap: 10px;
   align-items: end;
 }
-@media (max-width: 860px) {
-  .df-pur-supplier-grid { grid-template-columns: 1fr 1fr; }
-}
-@media (max-width: 560px) {
-  .df-pur-supplier-grid { grid-template-columns: 1fr; }
-}
+@media (max-width: 860px) { .df-pur-supplier-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .df-pur-supplier-grid { grid-template-columns: 1fr; } }
 
-.df-pur-search-box {
-  width: 280px;
-  max-width: 100%;
-  flex: none;
+.df-pur-pay-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
 }
-
-.df-pur-input-clear {
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  border: 0;
-  background: transparent;
-  color: var(--df-text-faint);
-  cursor: pointer;
-  display: inline-flex;
-  padding: 2px;
-}
-.df-pur-input-clear:hover { color: #334155; }
-
-.df-pur-expiry-expired {
-  border-color: var(--df-danger) !important;
-  background: var(--df-danger-soft) !important;
-}
-.df-pur-expiry-soon {
-  border-color: var(--df-warning) !important;
-  background: #fffbeb !important;
-}
-
-/* شريط إدخال الباركود */
-.df-pur-scan-bar {
-  background: #f0f7ff;
-  border: 1.5px solid #93c5fd;
-  border-radius: var(--df-radius-lg);
-  padding: 11px 12px;
-  margin-bottom: 12px;
+@media (max-width: 960px) { .df-pur-pay-grid { grid-template-columns: repeat(3, 1fr); } }
+.df-pur-pay-btn {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.df-pur-scan-bar.is-disabled {
-  background: #f8fafc;
-  border-color: var(--df-border);
-  border-style: dashed;
-}
-.df-pur-scan-top {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px;
+  border-radius: var(--df-radius-md);
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: #334155;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.df-pur-scan-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: stretch;
+.df-pur-pay-btn:hover { background: #f8fafc; border-color: var(--df-border-strong); }
+.df-pur-pay-btn.active {
+  background: var(--df-primary);
+  border-color: var(--df-primary);
+  color: #ffffff;
 }
-.df-pur-scan-input {
-  padding: 9px 36px 9px 32px !important;
-  font-size: 13.5px !important;
-  font-weight: 700 !important;
-  border-color: #60a5fa !important;
+.df-pur-pay-btn.is-credit.active {
+  background: var(--df-danger);
+  border-color: var(--df-danger);
 }
-.df-pur-scan-input:focus {
-  border-color: var(--df-primary) !important;
-  box-shadow: 0 0 0 3px rgba(11, 116, 222, 0.18) !important;
+.df-pur-pay-btn.is-partial.active {
+  background: var(--df-warning);
+  border-color: var(--df-warning);
 }
-.df-pur-scan-mode {
+
+.df-pur-mode-switch {
   display: inline-flex;
   border: 1px solid var(--df-primary-border);
   border-radius: var(--df-radius-md);
@@ -140,67 +114,76 @@ const PURCHASES_STYLES = `
   font-weight: 700;
   padding: 5px 10px;
   cursor: pointer;
-  white-space: nowrap;
 }
-.df-pur-mode-btn + .df-pur-mode-btn {
-  border-right: 1px solid var(--df-primary-border);
-}
-.df-pur-mode-btn.active {
-  background: var(--df-navy);
-  color: #ffffff;
-}
+.df-pur-mode-btn + .df-pur-mode-btn { border-right: 1px solid var(--df-primary-border); }
+.df-pur-mode-btn.active { background: var(--df-navy); color: #ffffff; }
 
-/* مبدل العرض (جدول / بطاقات) */
-.df-pur-view-switch {
-  display: inline-flex;
-  border: 1px solid var(--df-border-strong);
+.df-pur-supplier-bar {
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--df-border);
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1.3fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 780px) { .df-pur-supplier-bar { grid-template-columns: 1fr; } }
+
+.df-pur-cart-scroll { max-height: 44vh; overflow-y: auto; }
+
+/* الصف السفلي: الكتالوج يميناً + الاعتماد والحساب يساراً */
+.df-pur-bottom-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(370px, 0.95fr);
+  gap: 12px;
+  align-items: start;
+  margin-top: 12px;
+}
+@media (max-width: 1020px) { .df-pur-bottom-grid { grid-template-columns: 1fr; } }
+
+.df-pur-box {
+  background: #f8fafc;
+  border: 1px solid var(--df-border);
   border-radius: var(--df-radius-md);
-  overflow: hidden;
-  background: var(--df-bg-surface);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.df-pur-view-btn {
-  border: 0;
-  background: transparent;
-  color: var(--df-text-muted);
-  padding: 5px 8px;
+.df-pur-box.is-discount {
+  background: #fffbeb;
+  border-color: var(--df-warning-border);
+}
+.df-pur-two-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.df-pur-three-cols { display: grid; grid-template-columns: 0.9fr 1fr 1.2fr; gap: 6px; }
+@media (max-width: 520px) {
+  .df-pur-three-cols { grid-template-columns: 1fr; }
+}
+.df-pur-quick-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.df-pur-chip {
+  border: 1px solid var(--df-border);
+  background: #ffffff;
+  color: #334155;
+  border-radius: var(--df-radius-sm);
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
-.df-pur-view-btn + .df-pur-view-btn {
-  border-right: 1px solid var(--df-border-strong);
-}
-.df-pur-view-btn.active {
-  background: var(--df-navy);
-  color: #ffffff;
-}
+.df-pur-chip:hover { background: var(--df-primary-soft); border-color: var(--df-primary); color: var(--df-primary); }
 
-/* تمييز الصفوف */
-.df-table tbody tr.is-flash {
-  background: #dbeafe !important;
-  transition: background-color 0.6s ease;
-}
-.df-table tbody tr.is-in-invoice {
-  background: #f0fdf4;
-}
-.df-pur-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
+.df-pur-expiry-expired { border-color: var(--df-danger) !important; background: var(--df-danger-soft) !important; }
+.df-pur-expiry-soon { border-color: var(--df-warning) !important; background: #fffbeb !important; }
 
-/* بطاقات منتجات المورد */
 .df-pur-prod-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
   gap: 10px;
   max-height: 430px;
   overflow-y: auto;
-  padding-left: 2px;
 }
 .df-pur-prod-card {
-  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -212,20 +195,12 @@ const PURCHASES_STYLES = `
   text-align: right;
   font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
-.df-pur-prod-card:hover {
-  border-color: var(--df-primary);
-  box-shadow: 0 4px 10px rgba(11, 116, 222, 0.14);
-  transform: translateY(-1px);
-}
-.df-pur-prod-card.is-in-invoice {
-  border-color: var(--df-success);
-  background: #f0fdf4;
-}
+.df-pur-prod-card:hover { border-color: var(--df-primary); }
+.df-pur-prod-card.is-in-invoice { border-color: var(--df-success); background: #f0fdf4; }
 .df-pur-prod-thumb {
   width: 100%;
-  height: 82px;
+  height: 76px;
   background: var(--df-bg-subtle);
   border-bottom: 1px solid var(--df-border-light);
   display: flex;
@@ -233,14 +208,8 @@ const PURCHASES_STYLES = `
   justify-content: center;
   overflow: hidden;
   position: relative;
-  color: var(--df-text-faint);
 }
-.df-pur-prod-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
+.df-pur-prod-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .df-pur-prod-corner {
   position: absolute;
   top: 6px;
@@ -250,101 +219,25 @@ const PURCHASES_STYLES = `
   padding: 1px 6px;
   border-radius: var(--df-radius-sm);
   background: var(--df-success);
-  color: #ffffff;
+  color: #fff;
 }
-.df-pur-prod-info {
-  padding: 8px 9px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-}
-.df-pur-prod-name {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--df-text);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 35px;
-}
+.df-pur-prod-info { padding: 8px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.df-pur-prod-name { font-size: 12.5px; font-weight: 700; color: var(--df-text); }
 .df-pur-prod-footer {
   border-top: 1px solid var(--df-border-light);
-  padding: 6px 9px;
+  padding: 6px 8px;
   background: #fafcfe;
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 6px;
   font-size: 11.5px;
 }
-
-/* تذييل الفاتورة وبيانات النافذة */
-.df-pur-form-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--df-border-light);
-}
-.df-pur-total-box {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-.df-pur-summary-chip {
-  background: var(--df-bg-subtle);
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #334155;
-}
-.df-pur-total-val {
-  font-size: 19px;
-  font-weight: 800;
-  color: var(--df-primary);
-}
-.df-pur-meta-box {
-  background: var(--df-bg-subtle);
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  padding: 10px 12px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px 14px;
-  font-size: 12px;
-}
-.df-pur-meta-label {
-  color: var(--df-text-muted);
-  font-size: 11px;
-  display: block;
-}
-.df-pur-meta-val {
-  color: var(--df-navy);
-  font-weight: 700;
-}
+.df-pur-submit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.df-pur-row-actions { display: inline-flex; align-items: center; gap: 4px; }
+.df-table tbody tr.is-flash { background: #dbeafe !important; }
+.df-table tbody tr.is-in-invoice { background: #f0fdf4; }
 `;
 
-/* --------------------------------------------------------------------------
-   2. دوال مساعدة صغيرة لإنشاء الصفوف وحساب الإجمالي وتنبيهات الصلاحية
-   -------------------------------------------------------------------------- */
 const makeRowId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-const createEmptyRow = () => ({
-  rowId: makeRowId(),
-  product_id: '',
-  quantity: '1',
-  unit_cost: '',
-  expiry_date: '',
-  batch_code: '',
-});
 
 const createRowForProduct = (product) => ({
   rowId: makeRowId(),
@@ -353,7 +246,7 @@ const createRowForProduct = (product) => ({
   unit_cost:
     product.cost_price !== null && product.cost_price !== undefined
       ? String(product.cost_price)
-      : '0',
+      : '',
   expiry_date: '',
   batch_code: '',
 });
@@ -367,546 +260,75 @@ const calculateRowTotal = (row) => {
 };
 
 const getExpiryInputMeta = (expiryDate) => {
-  if (!expiryDate) {
-    return { inputCls: '', hintText: 'اختياري', hintCls: '' };
-  }
+  if (!expiryDate) return { inputCls: '', hintText: 'اختياري', hintCls: '' };
   const days = getDaysUntilExpiry(expiryDate);
-  if (days === null) {
-    return { inputCls: '', hintText: '', hintCls: '' };
-  }
-  if (days < 0) {
-    return { inputCls: 'df-pur-expiry-expired', hintText: 'منتهي بالفعل', hintCls: 'is-danger' };
-  }
-  if (days <= 30) {
-    const label = days === 0 ? 'اليوم' : `${days} يوم`;
-    return { inputCls: 'df-pur-expiry-soon', hintText: `قريب (${label})`, hintCls: 'is-warning' };
-  }
+  if (days === null) return { inputCls: '', hintText: '', hintCls: '' };
+  if (days < 0) return { inputCls: 'df-pur-expiry-expired', hintText: 'منتهي بالفعل', hintCls: 'is-danger' };
+  if (days <= 30) return { inputCls: 'df-pur-expiry-soon', hintText: `قريب (${days === 0 ? 'اليوم' : `${days} يوم`})`, hintCls: 'is-warning' };
   return { inputCls: '', hintText: `صالح (${days} يوم)`, hintCls: 'is-success' };
 };
 
-/* --------------------------------------------------------------------------
-   3. مكوّنات فرعية واضحة ومنفصلة داخل الصفحة
-   -------------------------------------------------------------------------- */
-function SupplierQuickForm({ values, onChange, onSubmit, onClose, saving }) {
-  return (
-    <div className="df-panel">
-      <div className="df-panel-header is-light">
-        <h3 className="df-panel-title">
-          <Building2 size={16} color="#0b74de" />
-          إضافة مورد سريع
-        </h3>
-        <button type="button" className="df-btn df-btn-sm" onClick={onClose}>
-          إغلاق
-        </button>
-      </div>
-      <div className="df-panel-body">
-        <form onSubmit={onSubmit} className="df-pur-supplier-grid" noValidate>
-          <div>
-            <label className="df-label">
-              اسم المورد <span className="df-required">*</span>
-            </label>
-            <input
-              type="text"
-              className="df-input"
-              placeholder="اسم الشركة أو المورد"
-              value={values.name}
-              onChange={(e) => onChange('name', e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="df-label">رقم الهاتف</label>
-            <input
-              type="text"
-              className="df-input df-ltr"
-              placeholder="010..."
-              value={values.phone}
-              onChange={(e) => onChange('phone', e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="df-label">العنوان (اختياري)</label>
-            <input
-              type="text"
-              className="df-input"
-              placeholder="المدينة أو العنوان"
-              value={values.address}
-              onChange={(e) => onChange('address', e.target.value)}
-            />
-          </div>
-          <button type="submit" className="df-btn df-btn-primary" disabled={saving}>
-            {saving ? <RefreshCw size={14} className="df-spin" /> : <Plus size={15} />}
-            حفظ المورد
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function SupplierProductsPanel({
-  selectedSupplier,
-  supplierProducts,
-  filteredProducts,
-  qtyInInvoiceByProduct,
-  searchTerm,
-  viewMode,
-  onViewModeChange,
-  loading,
-  onAddProduct,
-  onClearSearch,
-}) {
-  const showCounter = Boolean(selectedSupplier);
-  const countLabel = searchTerm.trim()
-    ? `${filteredProducts.length} / ${supplierProducts.length} صنف`
-    : `${supplierProducts.length} صنف`;
-
-  const renderContent = () => {
-    if (!selectedSupplier) {
-      return (
-        <div className="df-empty">
-          <Building2 size={32} color="#94a3b8" />
-          <strong>اختر المورد من القائمة بالأعلى لعرض منتجاته هنا</strong>
-          <span style={{ fontSize: 12 }}>
-            ستظهر تلقائياً الأصناف المرتبطة بهذا المورد فقط لتسهيل تسجيلها بالباركود أو بالضغط عليها.
-          </span>
-        </div>
-      );
-    }
-
-    if (loading && supplierProducts.length === 0) {
-      return (
-        <div className="df-empty">
-          <RefreshCw size={22} color="#0b74de" className="df-spin" />
-          <span>جاري تحميل منتجات المورد...</span>
-        </div>
-      );
-    }
-
-    if (supplierProducts.length === 0) {
-      return (
-        <div className="df-empty">
-          <Package size={32} color="#94a3b8" />
-          <strong>لا توجد أصناف مربوطة بالمورد "{selectedSupplier.name}" حالياً</strong>
-          <span style={{ fontSize: 12 }}>
-            يمكنك ربط الأصناف بهذا المورد من صفحة <strong>المخزون والأصناف</strong> (تعديل الصنف ← المورد).
-          </span>
-        </div>
-      );
-    }
-
-    if (filteredProducts.length === 0) {
-      return (
-        <div className="df-empty">
-          <Search size={28} color="#94a3b8" />
-          <strong>لا توجد أصناف مطابقة للبحث "{searchTerm.trim()}" ضمن منتجات هذا المورد</strong>
-          <button type="button" className="df-btn df-btn-sm" onClick={onClearSearch}>
-            مسح نص البحث وعرض كل منتجات المورد
-          </button>
-        </div>
-      );
-    }
-
-    if (viewMode === 'table') {
-      return (
-        <div className="df-table-wrap df-table-scroll">
-          <table className="df-table df-table-light">
-            <thead>
-              <tr>
-                <th>الصنف</th>
-                <th className="df-text-center">الباركود</th>
-                <th className="df-text-center">الرصيد الحالي</th>
-                <th className="df-text-center">أقرب صلاحية</th>
-                <th className="df-text-center">آخر تكلفة</th>
-                <th className="df-text-center">إجراء</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredProducts.map((product) => {
-                const qtyAdded = qtyInInvoiceByProduct.get(String(product.id)) || 0;
-                const expBadge = getExpiryBadge(product.expiry_date);
-                return (
-                  <tr
-                    key={product.id}
-                    className={`is-clickable ${qtyAdded > 0 ? 'is-in-invoice' : ''}`}
-                    onClick={() => onAddProduct(product)}
-                  >
-                    <td>
-                      <strong>{product.name}</strong>
-                      {qtyAdded > 0 && (
-                        <span className="df-badge df-badge-success df-num" style={{ marginRight: 7 }}>
-                          بالفاتورة ×{formatQty(qtyAdded)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="df-text-center">
-                      {product.barcode ? (
-                        <span className="df-barcode-pill">{product.barcode}</span>
-                      ) : (
-                        <span style={{ color: '#94a3b8' }}>بدون</span>
-                      )}
-                    </td>
-                    <td className="df-text-center df-num">
-                      <strong>{formatQty(product.stock_qty)}</strong> {product.unit || ''}
-                      {product.active_batches_count > 0 && (
-                        <div style={{ fontSize: 10.5, color: '#64748b' }}>
-                          {product.active_batches_count} تشغيلة
-                        </div>
-                      )}
-                    </td>
-                    <td className="df-text-center df-num">
-                      <span className={`df-badge ${expBadge.cls}`}>{expBadge.text}</span>
-                    </td>
-                    <td className="df-text-center df-num">
-                      <strong style={{ color: '#0b74de' }}>
-                        {formatMoney(product.cost_price, 'ج.م')}
-                      </strong>
-                    </td>
-                    <td className="df-text-center">
-                      <button
-                        type="button"
-                        className="df-btn df-btn-soft-primary df-btn-sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onAddProduct(product);
-                        }}
-                      >
-                        <Plus size={12} /> إضافة
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      );
-    }
-
-    return (
-      <div className="df-pur-prod-grid">
-        {filteredProducts.map((product) => {
-          const qtyAdded = qtyInInvoiceByProduct.get(String(product.id)) || 0;
-          const expBadge = getExpiryBadge(product.expiry_date);
-          const imageUrl = resolveAssetUrl(product.image_url);
-          return (
-            <button
-              key={product.id}
-              type="button"
-              className={`df-pur-prod-card ${qtyAdded > 0 ? 'is-in-invoice' : ''}`}
-              onClick={() => onAddProduct(product)}
-            >
-              <div className="df-pur-prod-thumb">
-                {imageUrl ? (
-                  <img
-                    src={imageUrl}
-                    alt={product.name}
-                    loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <Package size={26} />
-                )}
-                {qtyAdded > 0 && (
-                  <span className="df-pur-prod-corner df-num">
-                    بالفاتورة ×{formatQty(qtyAdded)}
-                  </span>
-                )}
-              </div>
-              <div className="df-pur-prod-info">
-                <div className="df-pur-prod-name">{product.name}</div>
-                {product.barcode ? (
-                  <span className="df-barcode-pill" style={{ alignSelf: 'flex-start' }}>
-                    {product.barcode}
-                  </span>
-                ) : (
-                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>بدون باركود</span>
-                )}
-                <span className={`df-badge ${expBadge.cls}`} style={{ alignSelf: 'flex-start' }}>
-                  {expBadge.text}
-                </span>
-              </div>
-              <div className="df-pur-prod-footer df-num">
-                <strong style={{ color: '#0b74de' }}>{formatMoney(product.cost_price, 'ج.م')}</strong>
-                <span style={{ color: '#64748b' }}>رصيد: {formatQty(product.stock_qty)}</span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  return (
-    <div className="df-panel">
-      <div className="df-panel-header is-light">
-        <h3 className="df-panel-title">
-          <Package size={16} color="#0b74de" />
-          {selectedSupplier ? `منتجات المورد: ${selectedSupplier.name}` : 'منتجات المورد المختار'}
-          {showCounter && <span className="df-badge df-badge-info df-num">{countLabel}</span>}
-        </h3>
-
-        {selectedSupplier && supplierProducts.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11.5, color: '#64748b' }}>اضغط على الصنف لإضافته للفاتورة</span>
-            <div className="df-pur-view-switch">
-              <button
-                type="button"
-                onClick={() => onViewModeChange('table')}
-                title="عرض جدول"
-                className={`df-pur-view-btn ${viewMode === 'table' ? 'active' : ''}`}
-              >
-                <List size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onViewModeChange('grid')}
-                title="عرض بطاقات"
-                className={`df-pur-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-              >
-                <LayoutGrid size={15} />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="df-panel-body">{renderContent()}</div>
-    </div>
-  );
-}
-
-function SwitchSupplierModal({ itemsCount, supplierName, onCancel, onConfirm }) {
-  return (
-    <div
-      className="df-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-    >
-      <div className="df-modal" role="dialog" aria-modal="true">
-        <div className="df-panel-header">
-          <h3 className="df-panel-title">
-            <AlertTriangle size={16} color="#fbbf24" />
-            تغيير المورد وتفريغ الفاتورة؟
-          </h3>
-          <button type="button" className="df-modal-close" onClick={onCancel}>
-            <X size={18} />
-          </button>
-        </div>
-        <div className="df-modal-body">
-          <p style={{ margin: 0, fontSize: 13, color: '#334155', lineHeight: 1.6 }}>
-            تحتوي الفاتورة الحالية على <strong>{itemsCount}</strong> بند من منتجات المورد{' '}
-            <strong>{supplierName || 'الحالي'}</strong>. عند تغيير المورد سيتم تفريغ هذه البنود حتى لا
-            تختلط منتجات موردين مختلفين في فاتورة واحدة.
-          </p>
-        </div>
-        <div className="df-modal-footer">
-          <button type="button" className="df-btn" onClick={onCancel}>
-            إلغاء والبقاء
-          </button>
-          <button type="button" className="df-btn df-btn-danger" onClick={onConfirm}>
-            تغيير المورد وتفريغ الفاتورة
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function InvoiceDetailsModal({ invoice, items, loading, onClose, onPrint }) {
-  return (
-    <div
-      className="df-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="df-modal df-modal-lg" role="dialog" aria-modal="true">
-        <div className="df-panel-header">
-          <h3 className="df-panel-title">
-            <FileText size={16} color="#38bdf8" />
-            تفاصيل فاتورة الشراء: {invoice.invoice_number}
-          </h3>
-          <button type="button" className="df-modal-close" onClick={onClose} title="إغلاق (Esc)">
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="df-modal-body">
-          <div className="df-pur-meta-box df-num">
-            <div>
-              <span className="df-pur-meta-label">رقم الفاتورة</span>
-              <span className="df-pur-meta-val df-mono">{invoice.invoice_number}</span>
-            </div>
-            <div>
-              <span className="df-pur-meta-label">المورد</span>
-              <span className="df-pur-meta-val">{invoice.supplier_name || 'مورد نقدي'}</span>
-            </div>
-            <div>
-              <span className="df-pur-meta-label">التاريخ</span>
-              <span className="df-pur-meta-val">{formatDateTime(invoice.created_at)}</span>
-            </div>
-            <div>
-              <span className="df-pur-meta-label">الإجمالي</span>
-              <span className="df-pur-meta-val" style={{ color: '#0b74de' }}>
-                {formatMoney(invoice.total_amount, 'ج.م')}
-              </span>
-            </div>
-            {invoice.notes && (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <span className="df-pur-meta-label">ملاحظات</span>
-                <span className="df-pur-meta-val">{invoice.notes}</span>
-              </div>
-            )}
-          </div>
-
-          {loading ? (
-            <div className="df-empty">
-              <RefreshCw size={20} color="#0b74de" className="df-spin" />
-              <span>جاري تحميل أصناف الفاتورة...</span>
-            </div>
-          ) : items.length === 0 ? (
-            <div className="df-empty">لا توجد أصناف مسجلة لهذه الفاتورة.</div>
-          ) : (
-            <div className="df-table-wrap">
-              <table className="df-table df-table-light">
-                <thead>
-                  <tr>
-                    <th>الصنف</th>
-                    <th className="df-text-center">الباركود</th>
-                    <th className="df-text-center">الكمية</th>
-                    <th className="df-text-center">سعر الشراء</th>
-                    <th className="df-text-center">تاريخ الصلاحية</th>
-                    <th className="df-text-left">الإجمالي</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => {
-                    const badge = getExpiryBadge(item.expiry_date);
-                    return (
-                      <tr key={item.id}>
-                        <td>
-                          <strong>{item.product_name || `#${item.product_id}`}</strong>
-                        </td>
-                        <td className="df-text-center df-mono" style={{ color: '#64748b' }}>
-                          {item.barcode || '—'}
-                        </td>
-                        <td className="df-text-center df-num">
-                          {formatQty(item.quantity)} {item.unit || ''}
-                        </td>
-                        <td className="df-text-center df-num">
-                          {formatMoney(item.unit_cost, 'ج.م')}
-                        </td>
-                        <td className="df-text-center df-num">
-                          <span className={`df-badge ${badge.cls}`}>{badge.text}</span>
-                        </td>
-                        <td className="df-text-left df-num" style={{ fontWeight: 800, color: '#0b74de' }}>
-                          {formatMoney(item.subtotal, 'ج.م')}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <div className="df-modal-footer">
-          <button
-            type="button"
-            className="df-btn df-btn-primary"
-            disabled={loading || items.length === 0}
-            onClick={onPrint}
-          >
-            <Printer size={14} /> طباعة الفاتورة
-          </button>
-          <button type="button" className="df-btn" onClick={onClose}>
-            إغلاق
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   4. المكوّن الرئيسي: صفحة المشتريات وتوريد المخزون
-   -------------------------------------------------------------------------- */
 export default function PurchasesPage() {
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
-  const [invoices, setInvoices] = useState([]);
   const [companyInfo, setCompanyInfo] = useState(null);
 
-  // إضافة مورد سريع (مطوية افتراضياً للحفاظ على فصل الموردين عن المشتريات)
   const [showSupplierForm, setShowSupplierForm] = useState(false);
   const [newSupplier, setNewSupplier] = useState({ name: '', phone: '', address: '' });
   const [savingSupplier, setSavingSupplier] = useState(false);
 
-  // بيانات فاتورة الشراء الجديدة
   const [supplierId, setSupplierId] = useState('');
   const [notes, setNotes] = useState('');
+  const [paymentMode, setPaymentMode] = useState('cash'); // cash | visa | instapay | wallet | credit | partial
+  const [paidAmount, setPaidAmount] = useState('');
+
+  // الخصم: نسبة + قيمة
+  const [discountRate, setDiscountRate] = useState('');
+  const [discountValue, setDiscountValue] = useState('');
+
+  // المصاريف الإضافية: نسبة + قيمة + اسم الإضافة
+  const [extraChargeRate, setExtraChargeRate] = useState('');
+  const [extraChargeValue, setExtraChargeValue] = useState('');
+  const [extraChargeName, setExtraChargeName] = useState('');
+
   const [rows, setRows] = useState([]);
 
-  // شريط الباركود وأسلوب الإدخال
   const [barcodeTerm, setBarcodeTerm] = useState('');
-  const [scanMode, setScanMode] = useState('increment'); // 'increment' | 'new_row'
-  const [catalogView, setCatalogView] = useState('table'); // 'table' | 'grid'
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(true);
+  const [scanMode, setScanMode] = useState('increment');
+  const [catalogView, setCatalogView] = useState('table');
   const [flashRowId, setFlashRowId] = useState(null);
   const [pendingSupplierSwitch, setPendingSupplierSwitch] = useState(null);
 
-  // حالة الواجهة وسجل الفواتير
-  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState(null); // null | 'save' | 'print'
   const [message, setMessage] = useState({ type: '', text: '' });
 
-  // نافذة تفاصيل فاتورة سابقة
-  const [selectedInvoice, setSelectedInvoice] = useState(null);
-  const [selectedItems, setSelectedItems] = useState([]);
-  const [loadingDetails, setLoadingDetails] = useState(false);
-
   const barcodeInputRef = useRef(null);
-  const flashTimerRef = useRef(null);
+  const currency = companyInfo?.currency || 'ج.م';
 
   const showMessage = useCallback((type, text) => {
     setMessage({ type, text });
-    if (type === 'error') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    if (type === 'error') window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const flashRow = useCallback((rowId) => {
     setFlashRowId(rowId);
-    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-    flashTimerRef.current = setTimeout(() => setFlashRowId(null), 900);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-    };
+    setTimeout(() => setFlashRowId((curr) => (curr === rowId ? null : curr)), 900);
   }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [suppliersData, productsData, invoicesData] = await Promise.all([
+      const [suppliersData, productsData] = await Promise.all([
         api.get('/purchases/suppliers'),
         api.get('/inventory/products', { params: { status: 'active' } }),
-        api.get('/purchases/invoices'),
       ]);
-
       setSuppliers(Array.isArray(suppliersData) ? suppliersData : []);
       setProducts(Array.isArray(productsData) ? productsData : []);
-      setInvoices(Array.isArray(invoicesData) ? invoicesData : []);
     } catch (err) {
-      if (err.status !== 401) {
-        showMessage('error', err.message || 'تعذر تحميل بيانات المشتريات.');
-      }
+      if (err.status !== 401) showMessage('error', err.message || 'تعذر تحميل بيانات المشتريات.');
     } finally {
       setLoading(false);
     }
@@ -914,28 +336,19 @@ export default function PurchasesPage() {
 
   useEffect(() => {
     loadData();
-    // جلب بيانات الشركة بصمت لاستخدامها في طباعة فاتورة الشراء عند توفرها
-    api.get('/company', { skipAuthRedirect: true })
+    api
+      .get('/company', { skipAuthRedirect: true })
       .then((data) => {
         if (data && typeof data === 'object') setCompanyInfo(data);
       })
       .catch(() => {});
   }, [loadData]);
 
-  // اختصارات لوحة المفاتيح: Escape لإغلاق النوافذ، F2 للتركيز على الباركود
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        if (pendingSupplierSwitch !== null) {
-          setPendingSupplierSwitch(null);
-        } else if (selectedInvoice) {
-          setSelectedInvoice(null);
-          setSelectedItems([]);
-        }
-        return;
-      }
-
-      if (e.key === 'F2' && supplierId && !selectedInvoice && pendingSupplierSwitch === null) {
+      if (e.key === 'Escape' && pendingSupplierSwitch !== null) {
+        setPendingSupplierSwitch(null);
+      } else if (e.key === 'F2' && supplierId && pendingSupplierSwitch === null) {
         e.preventDefault();
         barcodeInputRef.current?.focus();
         barcodeInputRef.current?.select();
@@ -943,14 +356,13 @@ export default function PurchasesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedInvoice, pendingSupplierSwitch, supplierId]);
+  }, [supplierId, pendingSupplierSwitch]);
 
-  // حسابات مشتقة
   const productCountBySupplier = useMemo(() => {
     const counts = new Map();
-    products.forEach((product) => {
-      if (product.supplier_id !== null && product.supplier_id !== undefined && product.supplier_id !== '') {
-        const key = String(product.supplier_id);
+    products.forEach((p) => {
+      if (p.supplier_id !== null && p.supplier_id !== undefined && p.supplier_id !== '') {
+        const key = String(p.supplier_id);
         counts.set(key, (counts.get(key) || 0) + 1);
       }
     });
@@ -969,22 +381,22 @@ export default function PurchasesPage() {
   }, [products, supplierId]);
 
   const filteredSupplierProducts = useMemo(() => {
-    const query = barcodeTerm.trim().toLowerCase();
-    if (!query) return supplierProducts;
+    const q = barcodeTerm.trim().toLowerCase();
+    if (!q) return supplierProducts;
     return supplierProducts.filter(
       (p) =>
-        String(p.name || '').toLowerCase().includes(query) ||
-        String(p.barcode || '').toLowerCase().includes(query)
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.barcode || '').toLowerCase().includes(q)
     );
   }, [supplierProducts, barcodeTerm]);
 
   const qtyInInvoiceByProduct = useMemo(() => {
     const totals = new Map();
-    rows.forEach((row) => {
-      if (!row.product_id) return;
-      const qty = Number(row.quantity);
+    rows.forEach((r) => {
+      if (!r.product_id) return;
+      const qty = Number(r.quantity);
       const validQty = Number.isFinite(qty) && qty > 0 ? qty : 0;
-      const key = String(row.product_id);
+      const key = String(r.product_id);
       totals.set(key, Number(((totals.get(key) || 0) + validQty).toFixed(3)));
     });
     return totals;
@@ -993,36 +405,43 @@ export default function PurchasesPage() {
   const filledRows = rows.filter((r) => r.product_id);
   const uniqueProductsCount = new Set(filledRows.map((r) => String(r.product_id))).size;
   const totalUnits = Number(
-    filledRows.reduce((sum, r) => {
-      const q = Number(r.quantity);
-      return sum + (Number.isFinite(q) && q > 0 ? q : 0);
-    }, 0).toFixed(3)
+    filledRows.reduce((sum, r) => sum + (Number(r.quantity) > 0 ? Number(r.quantity) : 0), 0).toFixed(3)
   );
-  const totalAmount = rows.reduce((sum, r) => sum + calculateRowTotal(r), 0);
+  const subtotal = Number(rows.reduce((sum, r) => sum + calculateRowTotal(r), 0).toFixed(2));
 
-  const filteredInvoices = invoices.filter((inv) => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
-    return (
-      String(inv.invoice_number || '').toLowerCase().includes(query) ||
-      String(inv.supplier_name || 'مورد نقدي').toLowerCase().includes(query) ||
-      String(inv.notes || '').toLowerCase().includes(query) ||
-      String(inv.created_by || '').toLowerCase().includes(query)
-    );
-  });
+  // حساب الخصم (نسبة + قيمة)
+  const safeDiscRate = Number(discountRate) > 0 ? Number(discountRate) : 0;
+  const safeDiscVal = Number(discountValue) > 0 ? Number(discountValue) : 0;
+  const discountAmount = Math.min(
+    subtotal,
+    Number((safeDiscVal + (subtotal * safeDiscRate) / 100).toFixed(2))
+  );
+  const baseAfterDiscount = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
 
-  const totalHistoryAmount = invoices.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
+  // حساب المصاريف الإضافية (نسبة + قيمة)
+  const safeExtraRate = Number(extraChargeRate) > 0 ? Number(extraChargeRate) : 0;
+  const safeExtraVal = Number(extraChargeValue) > 0 ? Number(extraChargeValue) : 0;
+  const extraChargeAmount = Number(
+    (safeExtraVal + (baseAfterDiscount * safeExtraRate) / 100).toFixed(2)
+  );
 
-  // تبديل المورد
+  const finalTotal = Math.max(0, Number((baseAfterDiscount + extraChargeAmount).toFixed(2)));
+
+  const isCreditMode = paymentMode === 'credit';
+  const isPartialMode = paymentMode === 'partial';
+  const partialPaidNumeric = isPartialMode && paidAmount !== '' ? Number(paidAmount) : 0;
+  const partialRemaining = isPartialMode
+    ? Math.max(0, Number((finalTotal - (Number.isFinite(partialPaidNumeric) ? partialPaidNumeric : 0)).toFixed(2)))
+    : 0;
+
   const applySupplierChange = useCallback((nextId) => {
     setSupplierId(nextId);
     setRows([]);
     setBarcodeTerm('');
+    setShowDropdown(false);
     setPendingSupplierSwitch(null);
     setMessage({ type: '', text: '' });
-    if (nextId) {
-      setTimeout(() => barcodeInputRef.current?.focus(), 60);
-    }
+    if (nextId) setTimeout(() => barcodeInputRef.current?.focus(), 60);
   }, []);
 
   const handleSupplierSelect = (nextId) => {
@@ -1034,7 +453,6 @@ export default function PurchasesPage() {
     applySupplierChange(String(nextId));
   };
 
-  // إضافة صنف للفاتورة (من قارئ الباركود أو بالضغط على الصنف)
   const addProductToInvoice = useCallback(
     (product, forceNewRow = false) => {
       if (!product) return;
@@ -1044,63 +462,40 @@ export default function PurchasesPage() {
 
       setRows((prev) => {
         const cleaned = prev.filter((r) => r.product_id);
-
         if (!shouldCreateNew) {
-          let foundIdx = -1;
           for (let i = cleaned.length - 1; i >= 0; i -= 1) {
             if (String(cleaned[i].product_id) === productIdStr) {
-              foundIdx = i;
-              break;
+              const target = cleaned[i];
+              targetRowId = target.rowId;
+              const nextQty = Number(((Number(target.quantity) || 0) + 1).toFixed(3));
+              return cleaned.map((r, idx) => (idx === i ? { ...r, quantity: String(nextQty) } : r));
             }
           }
-          if (foundIdx !== -1) {
-            const target = cleaned[foundIdx];
-            targetRowId = target.rowId;
-            const currentQty = Number(target.quantity);
-            const safeQty = Number.isFinite(currentQty) && currentQty > 0 ? currentQty : 0;
-            const nextQty = Number((safeQty + 1).toFixed(3));
-            return cleaned.map((r, idx) =>
-              idx === foundIdx ? { ...r, quantity: String(nextQty) } : r
-            );
-          }
         }
-
         const newRow = createRowForProduct(product);
         targetRowId = newRow.rowId;
         return [...cleaned, newRow];
       });
 
-      setTimeout(() => {
-        if (targetRowId) flashRow(targetRowId);
-      }, 20);
+      setTimeout(() => targetRowId && flashRow(targetRowId), 20);
     },
     [scanMode, flashRow]
   );
 
-  // معالجة مسح الباركود والضغط على Enter
   const handleBarcodeSubmit = (e) => {
     e.preventDefault();
+    setShowDropdown(false);
     if (!supplierId) {
-      showMessage('error', 'اختر المورد أولاً لعرض منتجاته والبدء في تسجيل الأصناف بالباركود.');
-      return;
+      return showMessage('error', 'اختر المورد أولاً لعرض منتجاته والبدء في تسجيل الأصناف.');
     }
-
     const term = barcodeTerm.trim();
-    if (!term) {
-      barcodeInputRef.current?.focus();
-      return;
-    }
-    const lowerTerm = term.toLowerCase();
+    if (!term) return barcodeInputRef.current?.focus();
+    const lower = term.toLowerCase();
 
-    let match = supplierProducts.find(
-      (p) => p.barcode && String(p.barcode).trim().toLowerCase() === lowerTerm
-    );
-    if (!match) {
-      match = supplierProducts.find((p) => String(p.name || '').trim().toLowerCase() === lowerTerm);
-    }
-    if (!match && filteredSupplierProducts.length === 1) {
-      match = filteredSupplierProducts[0];
-    }
+    const match =
+      supplierProducts.find((p) => p.barcode && String(p.barcode).trim().toLowerCase() === lower) ||
+      supplierProducts.find((p) => String(p.name || '').trim().toLowerCase() === lower) ||
+      (filteredSupplierProducts.length === 1 ? filteredSupplierProducts[0] : null);
 
     if (match) {
       addProductToInvoice(match);
@@ -1109,39 +504,13 @@ export default function PurchasesPage() {
       setTimeout(() => barcodeInputRef.current?.focus(), 20);
       return;
     }
-
-    const otherProduct = products.find(
-      (p) => p.barcode && String(p.barcode).trim().toLowerCase() === lowerTerm
-    );
-    if (otherProduct) {
-      if (otherProduct.supplier_id !== null && otherProduct.supplier_id !== undefined) {
-        const ownerName = otherProduct.supplier_name || `مورد #${otherProduct.supplier_id}`;
-        showMessage(
-          'error',
-          `الصنف "${otherProduct.name}" (باركود: ${term}) مرتبط بمورد آخر (${ownerName}) وليس المورد المختار.`
-        );
-      } else {
-        showMessage(
-          'error',
-          `الصنف "${otherProduct.name}" (باركود: ${term}) غير مرتبط بأي مورد حالياً — يمكنك ربطه بهذا المورد من صفحة المخزون والأصناف.`
-        );
-      }
-      barcodeInputRef.current?.select();
-      return;
-    }
-
-    showMessage('error', `لم يتم العثور على صنف مطابق للباركود أو الاسم "${term}" ضمن منتجات المورد المختار.`);
-    barcodeInputRef.current?.select();
+    showMessage('error', `لم يتم العثور على "${term}" ضمن منتجات المورد المختار.`);
   };
 
-  // حفظ مورد سريع
   const handleAddSupplier = async (e) => {
     e.preventDefault();
     const cleanName = newSupplier.name.trim();
-    if (!cleanName) {
-      showMessage('error', 'يرجى إدخال اسم المورد.');
-      return;
-    }
+    if (!cleanName) return showMessage('error', 'يرجى إدخال اسم المورد.');
 
     setSavingSupplier(true);
     try {
@@ -1153,49 +522,30 @@ export default function PurchasesPage() {
       setNewSupplier({ name: '', phone: '', address: '' });
       setShowSupplierForm(false);
       await loadData();
-      if (created?.id && filledRows.length === 0) {
-        setSupplierId(String(created.id));
-        setTimeout(() => barcodeInputRef.current?.focus(), 60);
-      }
+      if (created?.id && filledRows.length === 0) setSupplierId(String(created.id));
       showMessage('success', `تمت إضافة المورد "${created?.name || cleanName}" بنجاح.`);
     } catch (err) {
-      if (err.status !== 401) {
-        showMessage('error', err.message || 'فشل إضافة المورد.');
-      }
+      if (err.status !== 401) showMessage('error', err.message || 'فشل إضافة المورد.');
     } finally {
       setSavingSupplier(false);
     }
   };
 
-  // عمليات صفوف الفاتورة
-  const handleProductChange = (rowId, productId) => {
-    const product = supplierProducts.find((p) => String(p.id) === String(productId));
-    setRows((prev) =>
-      prev.map((row) =>
-        row.rowId === rowId
-          ? { ...row, product_id: productId, unit_cost: product ? String(product.cost_price ?? 0) : '' }
-          : row
-      )
-    );
-  };
-
   const updateRow = (rowId, field, value) => {
-    setRows((prev) => prev.map((row) => (row.rowId === rowId ? { ...row, [field]: value } : row)));
+    setRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, [field]: value } : r)));
   };
 
   const duplicateRowForExpiry = (row) => {
     const product = products.find((p) => String(p.id) === String(row.product_id));
     if (!product) return;
-
     const clone = {
       rowId: makeRowId(),
       product_id: String(row.product_id),
       quantity: '1',
-      unit_cost: row.unit_cost !== '' ? row.unit_cost : String(product.cost_price ?? 0),
+      unit_cost: row.unit_cost !== '' ? row.unit_cost : String(product.cost_price ?? ''),
       expiry_date: '',
       batch_code: '',
     };
-
     setRows((prev) => {
       const idx = prev.findIndex((item) => item.rowId === row.rowId);
       if (idx === -1) return [...prev, clone];
@@ -1203,129 +553,103 @@ export default function PurchasesPage() {
       next.splice(idx + 1, 0, clone);
       return next;
     });
-    setTimeout(() => flashRow(clone.rowId), 20);
   };
 
-  const addManualRow = () => {
-    if (!supplierId) {
-      showMessage('error', 'اختر المورد أولاً لإضافة أصناف من منتجاته.');
-      return;
-    }
-    setRows((prev) => [...prev, createEmptyRow()]);
-  };
-
-  const removeRow = (rowId) => {
-    setRows((prev) => prev.filter((row) => row.rowId !== rowId));
-  };
-
-  // التحقق وحفظ فاتورة الشراء
-  const handleSaveInvoice = async (e) => {
-    e.preventDefault();
+  const handleSaveInvoice = async (shouldPrint = false) => {
     setMessage({ type: '', text: '' });
-
-    if (!supplierId) {
-      showMessage('error', 'يرجى اختيار المورد أولاً.');
-      return;
-    }
-    if (filledRows.length === 0) {
-      showMessage('error', 'يرجى تسجيل صنف واحد على الأقل عن طريق الباركود أو اختياره من منتجات المورد.');
-      barcodeInputRef.current?.focus();
-      return;
-    }
+    if (!supplierId) return showMessage('error', 'يرجى اختيار المورد أولاً.');
+    if (filledRows.length === 0) return showMessage('error', 'يرجى إضافة صنف واحد على الأقل.');
 
     const payloadItems = [];
     for (const row of filledRows) {
       const product = products.find((p) => String(p.id) === String(row.product_id));
       const prodName = product?.name || `#${row.product_id}`;
       const qty = Number(row.quantity);
-
       if (!Number.isFinite(qty) || qty <= 0) {
-        showMessage('error', `يرجى إدخال كمية صحيحة أكبر من صفر للصنف "${prodName}".`);
-        return;
+        return showMessage('error', `كمية غير صالحة للصنف "${prodName}".`);
       }
       if (row.unit_cost === '' || row.unit_cost === null || row.unit_cost === undefined) {
-        showMessage('error', `يرجى إدخال سعر الشراء للصنف "${prodName}".`);
-        return;
+        return showMessage('error', `يرجى إدخال سعر الشراء للصنف "${prodName}".`);
       }
       const cost = Number(row.unit_cost);
       if (!Number.isFinite(cost) || cost < 0) {
-        showMessage('error', `سعر الشراء للصنف "${prodName}" غير صالح.`);
-        return;
+        return showMessage('error', `سعر الشراء للصنف "${prodName}" غير صالح.`);
       }
       const expiryDate = String(row.expiry_date || '').trim();
       if (expiryDate && !isValidDateString(expiryDate)) {
-        showMessage('error', `تاريخ الصلاحية للصنف "${prodName}" غير صالح.`);
-        return;
+        return showMessage('error', `تاريخ الصلاحية للصنف "${prodName}" غير صالح.`);
       }
-
       payloadItems.push({
         product_id: Number(row.product_id),
+        product_name: prodName,
         quantity: qty,
         unit_cost: cost,
+        subtotal: Number((qty * cost).toFixed(2)),
         expiry_date: expiryDate || null,
         batch_code: String(row.batch_code || '').trim(),
       });
     }
 
-    setSubmitting(true);
+    if (isPartialMode) {
+      const parsed = paidAmount === '' ? NaN : Number(paidAmount);
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed >= finalTotal) {
+        return showMessage('error', 'أدخل المبلغ المسدد الآن (أكبر من صفر وأقل من الصافي).');
+      }
+    }
+
+    setSubmittingAction(shouldPrint ? 'print' : 'save');
     try {
       const data = await api.post('/purchases/invoices', {
         supplier_id: Number(supplierId),
         notes: notes.trim(),
+        payment_method: paymentMode,
+        paid_amount: isCreditMode ? 0 : isPartialMode ? Number(paidAmount) : finalTotal,
+        discount_rate: safeDiscRate,
+        discount_value: safeDiscVal,
+        discount_amount: discountAmount,
+        extra_charge_name: extraChargeAmount > 0 ? (extraChargeName.trim() || 'إضافة') : '',
+        extra_charge_rate: safeExtraRate,
+        extra_charge_value: safeExtraVal,
+        extra_charge_amount: extraChargeAmount,
         items: payloadItems,
       });
 
-      const batchCount = Array.isArray(data?.batches) ? data.batches.length : payloadItems.length;
-      showMessage(
-        'success',
-        `${data?.message || 'تم حفظ فاتورة الشراء وتحديث المخزون بنجاح'} (تم تسجيل ${batchCount} تشغيلة).`
-      );
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showMessage('success', data?.message || 'تم حفظ فاتورة الشراء وتحديث المخزون بنجاح.');
       setNotes('');
+      setDiscountRate('');
+      setDiscountValue('');
+      setExtraChargeRate('');
+      setExtraChargeValue('');
+      setExtraChargeName('');
+      setPaidAmount('');
+      setPaymentMode('cash');
       setRows([]);
       setBarcodeTerm('');
       await loadData();
-      setTimeout(() => barcodeInputRef.current?.focus(), 80);
-    } catch (err) {
-      if (err.status !== 401) {
-        showMessage('error', err.message || 'فشل حفظ فاتورة الشراء.');
+
+await loadData();
+
+      if (shouldPrint) {
+        const receiptInvoice = {
+          ...(data?.invoice || {}),
+          invoice_number: data?.invoice?.invoice_number || data?.invoice_number || 'PUR-NEW',
+          supplier_name: selectedSupplier?.name || 'مورد نقدي',
+          payment_method: paymentMode,
+          subtotal,
+          discount_amount: discountAmount,
+          extra_charge_name: extraChargeAmount > 0 ? (extraChargeName.trim() || 'إضافة') : '',
+          extra_charge_amount: extraChargeAmount,
+          total_amount: finalTotal,
+          paid_amount: isCreditMode ? 0 : isPartialMode ? Number(paidAmount) : finalTotal,
+          remaining_amount: isCreditMode ? finalTotal : isPartialMode ? partialRemaining : 0,
+          notes: notes.trim(),
+        };
+        await printPurchaseInvoice(receiptInvoice, payloadItems, companyInfo);
       }
+    } catch (err) {
+      if (err.status !== 401) showMessage('error', err.message || 'فشل حفظ فاتورة الشراء.');
     } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // جلب تفاصيل وطباعة فواتير الشراء السابقة
-  const fetchInvoiceItems = async (invoiceId) => {
-    const data = await api.get(`/purchases/invoices/${invoiceId}/items`);
-    return Array.isArray(data) ? data : [];
-  };
-
-  const openInvoiceDetails = async (invoice) => {
-    setSelectedInvoice(invoice);
-    setSelectedItems([]);
-    setLoadingDetails(true);
-    try {
-      const loaded = await fetchInvoiceItems(invoice.id);
-      setSelectedItems(loaded);
-    } catch (err) {
-      if (err.status !== 401) {
-        showMessage('error', err.message || 'تعذر جلب أصناف الفاتورة.');
-      }
-    } finally {
-      setLoadingDetails(false);
-    }
-  };
-
-  const handlePrintInvoice = async (invoice, items = null) => {
-    try {
-      const targetItems = items ?? (await fetchInvoiceItems(invoice.id));
-      await printPurchaseInvoice(invoice, targetItems, companyInfo);
-      showMessage('success', `تم إرسال فاتورة الشراء ${invoice.invoice_number} للطباعة.`);
-    } catch (err) {
-      if (err.status !== 401) {
-        showMessage('error', err.message || 'تعذر طباعة فاتورة الشراء.');
-      }
+      setSubmittingAction(null);
     }
   };
 
@@ -1334,15 +658,15 @@ export default function PurchasesPage() {
       <style>{PURCHASES_STYLES}</style>
 
       {/* الشريط العلوي */}
-      <div className="df-topbar">
+      <header className="df-topbar">
         <div className="df-topbar-brand">
           <div className="df-topbar-icon">
             <ShoppingBag size={20} />
           </div>
           <div>
-            <h2 className="df-topbar-title">المشتريات وتوريد المخزون</h2>
+            <h1 className="df-topbar-title">فاتورة شراء (توريد مخزون)</h1>
             <div className="df-topbar-subtitle">
-              اختر المورد لعرض منتجاته فقط بالأسفل — ثم سجّل الأصناف بالباركود مع تحديد تاريخ انتهاء الصلاحية
+              السلة بعرض الشاشة الكامل • سعر الشراء مفتوح للتعديل • الكتالوج مفلتر حسب المورد المختار
             </div>
           </div>
         </div>
@@ -1350,531 +674,496 @@ export default function PurchasesPage() {
           <button
             type="button"
             className={`df-btn ${showSupplierForm ? 'df-btn-soft-primary' : ''}`}
-            onClick={() => setShowSupplierForm((prev) => !prev)}
+            onClick={() => setShowSupplierForm((p) => !p)}
           >
-            <Building2 size={15} />
-            إضافة مورد سريع
+            <Building2 size={15} /> إضافة مورد سريع
             {showSupplierForm ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           <button type="button" className="df-btn" onClick={loadData} disabled={loading}>
-            <RefreshCw size={15} className={loading ? 'df-spin' : ''} />
-            تحديث البيانات
+            <RefreshCw size={15} className={loading ? 'df-spin' : ''} /> تحديث
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* بطاقات ملخص سريعة */}
-      <div className="df-stats-grid">
-        <div className="df-stat-card is-navy">
-          <div className="df-stat-label">إجمالي فواتير الشراء المسجلة</div>
-          <div className="df-stat-value df-num">{invoices.length}</div>
-        </div>
-        <div className="df-stat-card is-success">
-          <div className="df-stat-label">إجمالي قيمة المشتريات</div>
-          <div className="df-stat-value df-num">{formatMoney(totalHistoryAmount, 'ج.م')}</div>
-        </div>
-        <div className="df-stat-card">
-          <div className="df-stat-label">
-            {selectedSupplier ? `منتجات ${selectedSupplier.name}` : 'عدد الموردين المسجلين'}
-          </div>
-          <div className="df-stat-value df-num">
-            {selectedSupplier ? `${supplierProducts.length} صنف` : suppliers.length}
-          </div>
-        </div>
-      </div>
-
-      {/* رسائل التنبيه */}
+      {/* التنبيهات */}
       {message.text && (
         <div className={`df-alert df-alert-${message.type === 'error' ? 'error' : 'success'}`}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             {message.type === 'error' ? <ShieldAlert size={16} /> : <Check size={16} />}
             {message.text}
           </span>
-          <button
-            type="button"
-            className="df-alert-close"
-            onClick={() => setMessage({ type: '', text: '' })}
-          >
+          <button type="button" className="df-alert-close" onClick={() => setMessage({ type: '', text: '' })}>
             <X size={16} />
           </button>
         </div>
       )}
 
-      {/* نموذج إضافة مورد سريع (مطوي افتراضياً) */}
+      {/* نموذج إضافة مورد سريع */}
       {showSupplierForm && (
-        <SupplierQuickForm
-          values={newSupplier}
-          onChange={(field, value) => setNewSupplier((prev) => ({ ...prev, [field]: value }))}
-          onSubmit={handleAddSupplier}
-          onClose={() => setShowSupplierForm(false)}
-          saving={savingSupplier}
-        />
-      )}
-
-      {/* 1. لوحة إنشاء فاتورة الشراء */}
-      <div className="df-panel">
-        <div className="df-panel-header">
-          <h3 className="df-panel-title">
-            <Plus size={16} color="#38bdf8" />
-            إنشاء فاتورة شراء (توريد للمخزون)
-          </h3>
-          <span className="df-badge df-badge-info">
-            <Calendar size={12} /> يسجّل تاريخ الصلاحية كتشغيلة مستقلة
-          </span>
-        </div>
-
-        <div className="df-panel-body">
-          <div className="df-form-grid" style={{ marginBottom: 12 }}>
-            <div>
-              <label className="df-label">
-                <Building2 size={14} color="#0b74de" />
-                المورد <span className="df-required">*</span>
-              </label>
-              <select
-                className="df-select"
-                value={supplierId}
-                onChange={(e) => handleSupplierSelect(e.target.value)}
-              >
-                <option value="">-- اختر المورد لعرض منتجاته --</option>
-                {suppliers.map((s) => {
-                  const count = productCountBySupplier.get(String(s.id)) || 0;
-                  return (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({count} صنف)
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div>
-              <label className="df-label">
-                <FileText size={14} color="#0b74de" />
-                ملاحظات الفاتورة (اختياري)
-              </label>
-              <input
-                type="text"
-                className="df-input"
-                placeholder="رقم فاتورة المورد أو أي ملاحظات..."
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </div>
+        <div className="df-panel">
+          <div className="df-panel-header is-light">
+            <h3 className="df-panel-title">
+              <Building2 size={16} color="#0b74de" /> إضافة مورد سريع
+            </h3>
+            <button type="button" className="df-btn df-btn-sm" onClick={() => setShowSupplierForm(false)}>
+              إغلاق
+            </button>
           </div>
-
-          {/* شريط إدخال الأصناف بالباركود */}
-          <div className={`df-pur-scan-bar ${!supplierId ? 'is-disabled' : ''}`}>
-            <div className="df-pur-scan-top">
-              <strong
-                style={{
-                  fontSize: 12.5,
-                  color: supplierId ? '#1b2a4a' : '#64748b',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <Barcode size={17} color={supplierId ? '#0b74de' : '#94a3b8'} />
-                إدخال الأصناف بالباركود {selectedSupplier ? `— ${selectedSupplier.name}` : ''} (F2)
-              </strong>
-
-              <div className="df-pur-scan-mode" title="طريقة التعامل عند مسح نفس الباركود أكثر من مرة">
-                <button
-                  type="button"
-                  className={`df-pur-mode-btn ${scanMode === 'increment' ? 'active' : ''}`}
-                  onClick={() => setScanMode('increment')}
-                >
-                  تجميع الكمية (+1)
-                </button>
-                <button
-                  type="button"
-                  className={`df-pur-mode-btn ${scanMode === 'new_row' ? 'active' : ''}`}
-                  onClick={() => setScanMode('new_row')}
-                >
-                  صف جديد لكل مسحة
-                </button>
+          <div className="df-panel-body">
+            <form onSubmit={handleAddSupplier} className="df-pur-supplier-grid" noValidate>
+              <div>
+                <label className="df-label">اسم المورد <span className="df-required">*</span></label>
+                <input type="text" className="df-input" value={newSupplier.name} onChange={(e) => setNewSupplier((p) => ({ ...p, name: e.target.value }))} />
               </div>
-            </div>
-
-            <form onSubmit={handleBarcodeSubmit} className="df-pur-scan-row">
-              <div className="df-input-wrap">
-                <span className="df-input-icon">
-                  <Barcode size={17} color={supplierId ? '#0b74de' : '#94a3b8'} />
-                </span>
-                <input
-                  ref={barcodeInputRef}
-                  type="text"
-                  disabled={!supplierId}
-                  className="df-input df-input-with-icon df-pur-scan-input"
-                  placeholder={
-                    supplierId
-                      ? 'امسح باركود الصنف أو اكتب اسمه ثم اضغط Enter...'
-                      : 'اختر المورد أولاً لتفعيل مسح الباركود وعرض منتجاته بالأسفل'
-                  }
-                  value={barcodeTerm}
-                  onChange={(e) => setBarcodeTerm(e.target.value)}
-                />
-                {barcodeTerm && (
-                  <button
-                    type="button"
-                    className="df-pur-input-clear"
-                    onClick={() => {
-                      setBarcodeTerm('');
-                      barcodeInputRef.current?.focus();
-                    }}
-                    title="مسح البحث"
-                  >
-                    <X size={15} />
-                  </button>
-                )}
+              <div>
+                <label className="df-label">رقم الهاتف</label>
+                <input type="text" className="df-input df-ltr" value={newSupplier.phone} onChange={(e) => setNewSupplier((p) => ({ ...p, phone: e.target.value }))} />
               </div>
-              <button
-                type="submit"
-                disabled={!supplierId}
-                className="df-btn df-btn-primary"
-                style={{ paddingRight: 18, paddingLeft: 18 }}
-              >
-                <Plus size={15} /> إضافة
+              <div>
+                <label className="df-label">العنوان</label>
+                <input type="text" className="df-input" value={newSupplier.address} onChange={(e) => setNewSupplier((p) => ({ ...p, address: e.target.value }))} />
+              </div>
+              <button type="submit" className="df-btn df-btn-primary" disabled={savingSupplier}>
+                {savingSupplier ? <RefreshCw size={14} className="df-spin" /> : <Plus size={15} />} حفظ المورد
               </button>
             </form>
           </div>
-
-          {/* جدول أصناف الفاتورة الحالية */}
-          <form onSubmit={handleSaveInvoice} noValidate>
-            <div className="df-table-wrap">
-              <table className="df-table df-table-light">
-                <thead>
-                  <tr>
-                    <th style={{ minWidth: 230 }}>الصنف / الباركود</th>
-                    <th className="df-text-center" style={{ width: 100 }}>الكمية</th>
-                    <th className="df-text-center" style={{ width: 115 }}>سعر الشراء</th>
-                    <th className="df-text-center" style={{ width: 165 }}>تاريخ انتهاء الصلاحية</th>
-                    <th className="df-text-center" style={{ width: 115 }}>رقم التشغيلة</th>
-                    <th className="df-text-left" style={{ width: 110 }}>الإجمالي</th>
-                    <th className="df-text-center" style={{ width: 76 }}>إجراء</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.length === 0 ? (
-                    <tr>
-                      <td colSpan="7" className="df-empty" style={{ padding: '24px 12px' }}>
-                        <Barcode size={26} color="#94a3b8" />
-                        <span>
-                          {supplierId
-                            ? 'امسح باركود الصنف بالأعلى أو اضغط على أي صنف من قائمة منتجات المورد بالأسفل لإضافته.'
-                            : 'اختر المورد أولاً لبدء تسجيل الأصناف في فاتورة الشراء.'}
-                        </span>
-                      </td>
-                    </tr>
-                  ) : (
-                    rows.map((row) => {
-                      const product = products.find((p) => String(p.id) === String(row.product_id));
-                      const lineTotal = calculateRowTotal(row);
-                      const expiryMeta = getExpiryInputMeta(row.expiry_date);
-
-                      return (
-                        <tr key={row.rowId} className={flashRowId === row.rowId ? 'is-flash' : ''}>
-                          <td>
-                            {row.product_id && product ? (
-                              <div>
-                                <strong style={{ color: '#1b2a4a' }}>{product.name}</strong>
-                                <div style={{ marginTop: 3, display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
-                                  {product.barcode && (
-                                    <span className="df-barcode-pill">
-                                      <Barcode size={11} /> {product.barcode}
-                                    </span>
-                                  )}
-                                  <span className="df-hint df-num" style={{ marginTop: 0 }}>
-                                    الرصيد: {formatQty(product.stock_qty)} {product.unit || ''}
-                                    {product.expiry_date ? ` • أقرب صلاحية: ${formatDateOnly(product.expiry_date)}` : ''}
-                                  </span>
-                                </div>
-                              </div>
-                            ) : (
-                              <select
-                                className="df-select"
-                                value={row.product_id}
-                                onChange={(e) => handleProductChange(row.rowId, e.target.value)}
-                              >
-                                <option value="">-- اختر من منتجات المورد --</option>
-                                {supplierProducts.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name}
-                                    {p.barcode ? ` [${p.barcode}]` : ''} (الرصيد: {formatQty(p.stock_qty)})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </td>
-                          <td className="df-text-center">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.001"
-                              className="df-input df-num df-text-center"
-                              value={row.quantity}
-                              onChange={(e) => updateRow(row.rowId, 'quantity', e.target.value)}
-                            />
-                          </td>
-                          <td className="df-text-center">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              placeholder="0.00"
-                              className="df-input df-num df-text-center"
-                              value={row.unit_cost}
-                              onChange={(e) => updateRow(row.rowId, 'unit_cost', e.target.value)}
-                            />
-                          </td>
-                          <td className="df-text-center">
-                            <input
-                              type="date"
-                              className={`df-input df-num df-text-center ${expiryMeta.inputCls}`}
-                              value={row.expiry_date}
-                              onChange={(e) => updateRow(row.rowId, 'expiry_date', e.target.value)}
-                            />
-                            {expiryMeta.hintText && (
-                              <span className={`df-hint ${expiryMeta.hintCls}`}>
-                                {expiryMeta.hintText}
-                              </span>
-                            )}
-                          </td>
-                          <td className="df-text-center">
-                            <input
-                              type="text"
-                              className="df-input df-text-center"
-                              placeholder="اختياري"
-                              value={row.batch_code}
-                              onChange={(e) => updateRow(row.rowId, 'batch_code', e.target.value)}
-                            />
-                          </td>
-                          <td className="df-text-left df-num" style={{ fontWeight: 800, color: '#1b2a4a' }}>
-                            {formatMoney(lineTotal, 'ج.م')}
-                          </td>
-                          <td className="df-text-center">
-                            <div className="df-pur-row-actions">
-                              {row.product_id && (
-                                <button
-                                  type="button"
-                                  className="df-btn df-btn-soft-primary df-btn-sm"
-                                  onClick={() => duplicateRowForExpiry(row)}
-                                  title="إضافة دفعة أخرى لنفس الصنف بتاريخ صلاحية مختلف"
-                                >
-                                  <Copy size={13} />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="df-btn df-btn-soft-danger df-btn-sm"
-                                onClick={() => removeRow(row.rowId)}
-                                title="حذف الصف"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="df-pur-form-footer">
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className="df-btn df-btn-soft-primary"
-                  onClick={addManualRow}
-                  disabled={!supplierId || supplierProducts.length === 0}
-                >
-                  <Plus size={15} /> إضافة صف يدوي
-                </button>
-                {rows.length > 0 && (
-                  <button
-                    type="button"
-                    className="df-btn df-btn-soft-danger"
-                    onClick={() => {
-                      setRows([]);
-                      barcodeInputRef.current?.focus();
-                    }}
-                  >
-                    <Trash2 size={14} /> تفريغ الفاتورة
-                  </button>
-                )}
-              </div>
-
-              <div className="df-pur-total-box df-num">
-                <span className="df-pur-summary-chip">
-                  {uniqueProductsCount} صنف • {formatQty(totalUnits)} وحدة
-                </span>
-                <div>
-                  <span style={{ fontSize: 12, color: '#64748b', marginLeft: 6 }}>الإجمالي:</span>
-                  <span className="df-pur-total-val">{formatMoney(totalAmount, 'ج.م')}</span>
-                </div>
-                <button
-                  type="submit"
-                  className="df-btn df-btn-success"
-                  disabled={submitting || !supplierId || filledRows.length === 0}
-                >
-                  {submitting ? (
-                    <>
-                      <RefreshCw size={15} className="df-spin" /> جاري الاعتماد...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle size={15} /> اعتماد الفاتورة وتوريد المخزون
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </form>
         </div>
-      </div>
+      )}
 
-      {/* 2. لوحة منتجات المورد المختار فقط */}
-      <SupplierProductsPanel
-        selectedSupplier={selectedSupplier}
-        supplierProducts={supplierProducts}
-        filteredProducts={filteredSupplierProducts}
-        qtyInInvoiceByProduct={qtyInInvoiceByProduct}
+      {/* 1. الشريط العلوي الموحد + طرق الدفع أعلى السلة */}
+      <InvoiceCommandBar
+        label={selectedSupplier ? `إدخال صنف / باركود — ${selectedSupplier.name} (F2)` : 'إدخال صنف / باركود (اختر المورد أولاً)'}
+        placeholder={supplierId ? 'امسح باركود الصنف أو ابحث باسمه...' : 'اختر المورد أولاً من السلة لتفعيل البحث'}
+        searchInputRef={barcodeInputRef}
         searchTerm={barcodeTerm}
-        viewMode={catalogView}
-        onViewModeChange={setCatalogView}
-        loading={loading}
-        onAddProduct={(product) => {
+        onSearchChange={(val) => {
+          setBarcodeTerm(val);
+          setShowDropdown(Boolean(val.trim()));
+        }}
+        showDropdown={showDropdown}
+        dropdownProducts={filteredSupplierProducts}
+        getProductPrice={(p) => Number(p.cost_price || 0)}
+        getProductStock={(p) => Number(p.stock_qty || 0)}
+        onPickProduct={(product) => {
           addProductToInvoice(product);
-          barcodeInputRef.current?.focus();
-        }}
-        onClearSearch={() => {
           setBarcodeTerm('');
+          setShowDropdown(false);
           barcodeInputRef.current?.focus();
         }}
+        onSearchSubmit={handleBarcodeSubmit}
+        onRefresh={loadData}
+        loading={loading}
+        disabled={!supplierId}
+        showCatalog={showCatalog}
+        onToggleCatalog={() => setShowCatalog((p) => !p)}
+        uniqueItemsCount={uniqueProductsCount}
+        totalUnits={totalUnits}
+        finalTotal={finalTotal}
+        currency={currency}
+        bottomRow={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+            <label className="df-label" style={{ marginBottom: 0, whiteSpace: 'nowrap' }}>طريقة الدفع:</label>
+            <div className="df-pur-pay-grid">
+              {PAYMENT_MODES.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setPaymentMode(id);
+                    setPaidAmount('');
+                  }}
+                  className={`df-pur-pay-btn ${
+                    id === 'credit' ? 'is-credit' : id === 'partial' ? 'is-partial' : ''
+                  } ${paymentMode === id ? 'active' : ''}`}
+                >
+                  <Icon size={14} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        }
       />
 
-      {/* 3. سجل فواتير الشراء السابقة */}
-      <div className="df-panel">
+      {/* 2. فاتورة الشراء الحالية بعرض الشاشة الكامل */}
+      <section className="df-panel">
         <div className="df-panel-header">
-          <h3 className="df-panel-title">
-            <FileText size={16} color="#38bdf8" />
-            فواتير الشراء السابقة ({filteredInvoices.length})
-          </h3>
-          <div className="df-input-wrap df-pur-search-box">
-            <span className="df-input-icon">
-              <Search size={14} />
+          <h2 className="df-panel-title">
+            <ShoppingBag size={16} color="#38bdf8" />
+            فاتورة الشراء الحالية
+            <span className="df-badge df-badge-info df-num" style={{ background: '#0b74de', color: '#fff', borderColor: '#0b74de' }}>
+              {uniqueProductsCount} صنف • {formatQty(totalUnits)} وحدة
             </span>
+          </h2>
+          {rows.length > 0 && (
+            <button type="button" className="df-btn df-btn-soft-danger df-btn-sm" onClick={() => setRows([])}>
+              <Trash2 size={13} /> تفريغ الفاتورة
+            </button>
+          )}
+        </div>
+
+        <div className="df-pur-supplier-bar">
+          <div>
+            <label className="df-label">المورد <span className="df-required">*</span></label>
+            <select className="df-select" value={supplierId} onChange={(e) => handleSupplierSelect(e.target.value)}>
+              <option value="">-- اختر المورد لعرض منتجاته --</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({productCountBySupplier.get(String(s.id)) || 0} صنف)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="df-label">ملاحظات الفاتورة</label>
             <input
               type="text"
-              className="df-input df-input-with-icon"
-              style={{ paddingTop: 5, paddingBottom: 5, fontSize: 12 }}
-              placeholder="بحث برقم الفاتورة، المورد، أو الملاحظات..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              className="df-input"
+              placeholder="رقم فاتورة المورد أو ملاحظات..."
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
             />
+          </div>
+          <div className="df-pur-mode-switch" title="أسلوب التعامل عند مسح نفس الباركود">
+            <button type="button" className={`df-pur-mode-btn ${scanMode === 'increment' ? 'active' : ''}`} onClick={() => setScanMode('increment')}>
+              تجميع (+1)
+            </button>
+            <button type="button" className={`df-pur-mode-btn ${scanMode === 'new_row' ? 'active' : ''}`} onClick={() => setScanMode('new_row')}>
+              صف جديد
+            </button>
           </div>
         </div>
 
-        <div className="df-panel-body">
-          <div className="df-table-wrap">
-            <table className="df-table df-table-light">
-              <thead>
+        <div className="df-pur-cart-scroll">
+          <table className="df-table df-table-light">
+            <thead>
+              <tr>
+                <th style={{ minWidth: 220 }}>الصنف / الباركود</th>
+                <th className="df-text-center" style={{ width: 110 }}>الكمية</th>
+                <th className="df-text-center" style={{ width: 130 }}>سعر الشراء ({currency})</th>
+                <th className="df-text-center" style={{ width: 170 }}>تاريخ انتهاء الصلاحية</th>
+                <th className="df-text-center" style={{ width: 120 }}>رقم التشغيلة</th>
+                <th className="df-text-left" style={{ width: 120 }}>الإجمالي</th>
+                <th className="df-text-center" style={{ width: 78 }}>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
                 <tr>
-                  <th>رقم الفاتورة</th>
-                  <th>المورد</th>
-                  <th className="df-text-center">الإجمالي</th>
-                  <th>الملاحظات</th>
-                  <th>بواسطة</th>
-                  <th>التاريخ</th>
-                  <th className="df-text-center">الإجراءات</th>
+                  <td colSpan="7" className="df-empty" style={{ padding: '26px 12px' }}>
+                    <Barcode size={26} color="#94a3b8" />
+                    <span>
+                      {supplierId
+                        ? 'امسح الباركود بالأعلى أو اضغط على أي صنف من كتالوج المورد بالأسفل لإضافته.'
+                        : 'اختر المورد أولاً لعرض منتجاته والبدء في تسجيل فاتورة الشراء.'}
+                    </span>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {loading && invoices.length === 0 ? (
-                  <tr>
-                    <td colSpan="7" className="df-empty">
-                      <RefreshCw size={18} className="df-spin" />
-                      <span>جاري تحميل سجل فواتير الشراء...</span>
-                    </td>
-                  </tr>
-                ) : filteredInvoices.length === 0 ? (
-                  <tr>
-                    <td colSpan="7" className="df-empty">
-                      {searchQuery.trim()
-                        ? 'لا توجد فواتير مطابقة للبحث.'
-                        : 'لا توجد فواتير شراء مسجلة بعد.'}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredInvoices.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="df-mono" style={{ fontWeight: 700, color: '#1b2a4a' }}>
-                        {inv.invoice_number}
-                      </td>
+              ) : (
+                rows.map((row) => {
+                  const product = products.find((p) => String(p.id) === String(row.product_id));
+                  const expiryMeta = getExpiryInputMeta(row.expiry_date);
+                  return (
+                    <tr key={row.rowId} className={flashRowId === row.rowId ? 'is-flash' : ''}>
                       <td>
-                        <strong>{inv.supplier_name || 'مورد نقدي'}</strong>
+                        <strong style={{ color: '#1b2a4a' }}>{product?.name || 'صنف'}</strong>
+                        <div style={{ marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          {product?.barcode && <span className="df-barcode-pill">{product.barcode}</span>}
+                          <span className="df-hint df-num" style={{ marginTop: 0 }}>
+                            رصيد: {formatQty(product?.stock_qty)}
+                            {product?.expiry_date ? ` • أقرب صلاحية: ${formatDateOnly(product.expiry_date)}` : ''}
+                          </span>
+                        </div>
                       </td>
-                      <td className="df-text-center df-num">
-                        <strong style={{ color: '#0b74de' }}>
-                          {formatMoney(inv.total_amount, 'ج.م')}
-                        </strong>
+                      <td className="df-text-center">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.001"
+                          className="df-input df-num df-text-center"
+                          value={row.quantity}
+                          onChange={(e) => updateRow(row.rowId, 'quantity', e.target.value)}
+                        />
                       </td>
-                      <td style={{ color: '#475569' }}>{inv.notes || '—'}</td>
-                      <td>{inv.created_by || '—'}</td>
-                      <td style={{ color: '#64748b' }}>{formatDateTime(inv.created_at)}</td>
+                      <td className="df-text-center">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          className="df-input df-num df-text-center"
+                          value={row.unit_cost}
+                          onChange={(e) => updateRow(row.rowId, 'unit_cost', e.target.value)}
+                        />
+                      </td>
+                      <td className="df-text-center">
+                        <input
+                          type="date"
+                          className={`df-input df-num df-text-center ${expiryMeta.inputCls}`}
+                          value={row.expiry_date}
+                          onChange={(e) => updateRow(row.rowId, 'expiry_date', e.target.value)}
+                        />
+                        {expiryMeta.hintText && <span className={`df-hint ${expiryMeta.hintCls}`}>{expiryMeta.hintText}</span>}
+                      </td>
+                      <td className="df-text-center">
+                        <input
+                          type="text"
+                          className="df-input df-text-center"
+                          placeholder="اختياري"
+                          value={row.batch_code}
+                          onChange={(e) => updateRow(row.rowId, 'batch_code', e.target.value)}
+                        />
+                      </td>
+                      <td className="df-text-left df-num" style={{ fontWeight: 800, color: '#0b74de' }}>
+                        {formatMoney(calculateRowTotal(row), currency)}
+                      </td>
                       <td className="df-text-center">
                         <div className="df-pur-row-actions">
-                          <button
-                            type="button"
-                            className="df-btn df-btn-soft-primary df-btn-sm"
-                            onClick={() => openInvoiceDetails(inv)}
-                            title="عرض الأصناف وتواريخ الصلاحية"
-                          >
-                            <Eye size={13} /> الأصناف
+                          <button type="button" className="df-btn df-btn-soft-primary df-btn-sm" onClick={() => duplicateRowForExpiry(row)} title="دفعة أخرى بصلاحية مختلفة">
+                            <Copy size={12} />
                           </button>
-                          <button
-                            type="button"
-                            className="df-btn df-btn-sm"
-                            onClick={() => handlePrintInvoice(inv)}
-                            title="طباعة الفاتورة"
-                          >
-                            <Printer size={13} />
+                          <button type="button" className="df-btn df-btn-soft-danger df-btn-sm" onClick={() => setRows((p) => p.filter((x) => x.rowId !== row.rowId))} title="حذف">
+                            <Trash2 size={12} />
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
+      </section>
+
+      {/* 3. الصف السفلي: الكتالوج يميناً + الاعتماد والحساب يساراً */}
+      <div className="df-pur-bottom-grid">
+        {/* يمين: كتالوج منتجات المورد المفلتر */}
+        <section className="df-panel">
+          <div className="df-panel-header is-light">
+            <h3 className="df-panel-title">
+              <Package size={16} color="#0b74de" />
+              {selectedSupplier ? `منتجات المورد: ${selectedSupplier.name}` : 'منتجات المورد المختار'}
+              {selectedSupplier && <span className="df-badge df-badge-info df-num">{filteredSupplierProducts.length} صنف</span>}
+            </h3>
+            {selectedSupplier && supplierProducts.length > 0 && (
+              <div className="df-pur-mode-switch">
+                <button type="button" className={`df-pur-mode-btn ${catalogView === 'table' ? 'active' : ''}`} onClick={() => setCatalogView('table')} title="جدول"><List size={14} /></button>
+                <button type="button" className={`df-pur-mode-btn ${catalogView === 'grid' ? 'active' : ''}`} onClick={() => setCatalogView('grid')} title="بطاقات"><LayoutGrid size={14} /></button>
+              </div>
+            )}
+          </div>
+          <div className="df-panel-body">
+            {!showCatalog ? (
+              <div className="df-empty" style={{ padding: '18px 12px' }}>
+                <span>الكتالوج مخفي — اضغط زر &ldquo;الكتالوج&rdquo; بالأعلى لإظهاره.</span>
+              </div>
+            ) : !selectedSupplier ? (
+              <div className="df-empty">
+                <Building2 size={30} color="#94a3b8" />
+                <strong>اختر المورد أولاً لعرض منتجاته المفلترة هنا</strong>
+              </div>
+            ) : filteredSupplierProducts.length === 0 ? (
+              <div className="df-empty">
+                <Package size={30} color="#94a3b8" />
+                <strong>لا توجد أصناف مطابقة لهذا المورد</strong>
+              </div>
+            ) : catalogView === 'grid' ? (
+              <div className="df-pur-prod-grid">
+                {filteredSupplierProducts.map((product) => {
+                  const qtyAdded = qtyInInvoiceByProduct.get(String(product.id)) || 0;
+                  const img = resolveAssetUrl(product.image_url);
+                  return (
+                    <button key={product.id} type="button" className={`df-pur-prod-card ${qtyAdded > 0 ? 'is-in-invoice' : ''}`} onClick={() => addProductToInvoice(product)}>
+                      <div className="df-pur-prod-thumb">
+                        {img ? <img src={img} alt={product.name} loading="lazy" /> : <Package size={24} color="#94a3b8" />}
+                        {qtyAdded > 0 && <span className="df-pur-prod-corner df-num">×{formatQty(qtyAdded)}</span>}
+                      </div>
+                      <div className="df-pur-prod-info">
+                        <div className="df-pur-prod-name">{product.name}</div>
+                        {product.barcode && <span className="df-barcode-pill">{product.barcode}</span>}
+                      </div>
+                      <div className="df-pur-prod-footer df-num">
+                        <strong style={{ color: '#0b74de' }}>{formatMoney(product.cost_price, currency)}</strong>
+                        <span>رصيد: {formatQty(product.stock_qty)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="df-table-wrap" style={{ maxHeight: 420 }}>
+                <table className="df-table df-table-light">
+                  <thead>
+                    <tr>
+                      <th>الصنف</th>
+                      <th className="df-text-center">الرصيد</th>
+                      <th className="df-text-center">آخر تكلفة</th>
+                      <th className="df-text-center">إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSupplierProducts.map((product) => {
+                      const qtyAdded = qtyInInvoiceByProduct.get(String(product.id)) || 0;
+                      return (
+                        <tr key={product.id} className={`is-clickable ${qtyAdded > 0 ? 'is-in-invoice' : ''}`} onClick={() => addProductToInvoice(product)}>
+                          <td>
+                            <strong>{product.name}</strong>
+                            {qtyAdded > 0 && <span className="df-badge df-badge-success df-num" style={{ marginRight: 6 }}>×{formatQty(qtyAdded)}</span>}
+                          </td>
+                          <td className="df-text-center df-num">{formatQty(product.stock_qty)}</td>
+                          <td className="df-text-center df-num"><strong style={{ color: '#0b74de' }}>{formatMoney(product.cost_price, currency)}</strong></td>
+                          <td className="df-text-center">
+                            <button type="button" className="df-btn df-btn-soft-primary df-btn-sm"><Plus size={12} /> إضافة</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* يسار: الاعتماد والحساب */}
+        <aside className="df-panel">
+          <div className="df-panel-header is-light">
+            <h3 className="df-panel-title">
+              <CheckCircle size={16} color="#0b74de" /> الاعتماد والحساب
+            </h3>
+            <span className="df-badge df-badge-info df-num">{formatMoney(finalTotal, currency)}</span>
+          </div>
+          <div className="df-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* الخصم: نسبة + قيمة */}
+            <div className="df-pur-box is-discount">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <label className="df-label" style={{ marginBottom: 0, color: '#92400e' }}>الخصم (نسبة / قيمة)</label>
+                <div className="df-pur-quick-chips">
+                  {[0, 5, 10].map((pct) => (
+                    <button key={pct} type="button" className="df-pur-chip df-num" onClick={() => setDiscountRate(pct === 0 ? '' : String(pct))}>
+                      {pct === 0 ? 'بدون' : `${pct}%`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="df-pur-two-cols">
+                <div>
+                  <label className="df-label" style={{ fontSize: 10.5 }}>نسبة الخصم %</label>
+                  <input type="number" step="any" min="0" className="df-input df-num" placeholder="0%" value={discountRate} onChange={(e) => setDiscountRate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="df-label" style={{ fontSize: 10.5 }}>قيمة الخصم ({currency})</label>
+                  <input type="number" step="any" min="0" className="df-input df-num" placeholder="0.00" value={discountValue} onChange={(e) => setDiscountValue(e.target.value)} />
+                </div>
+              </div>
+            </div>
+
+            {/* المصاريف الإضافية: نسبة + قيمة + اسم الإضافة */}
+            <div className="df-pur-box">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <label className="df-label" style={{ marginBottom: 0, color: '#1b2a4a' }}>إضافة / ضريبة / مصاريف إضافية</label>
+                <div className="df-pur-quick-chips">
+                  {[0, 5, 14].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      className="df-pur-chip df-num"
+                      onClick={() => {
+                        setExtraChargeRate(pct === 0 ? '' : String(pct));
+                        if (pct > 0 && !extraChargeName.trim()) setExtraChargeName('ضريبة');
+                      }}
+                    >
+                      {pct === 0 ? 'بدون' : `${pct}%`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="df-pur-three-cols">
+                <div>
+                  <label className="df-label" style={{ fontSize: 10.5 }}>إضافة بنسبة %</label>
+                  <input type="number" step="any" min="0" className="df-input df-num" placeholder="0%" value={extraChargeRate} onChange={(e) => setExtraChargeRate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="df-label" style={{ fontSize: 10.5 }}>إضافة قيمة ({currency})</label>
+                  <input type="number" step="any" min="0" className="df-input df-num" placeholder="0.00" value={extraChargeValue} onChange={(e) => setExtraChargeValue(e.target.value)} />
+                </div>
+                <div>
+                  <label className="df-label" style={{ fontSize: 10.5 }}>اسم الإضافة</label>
+                  <input type="text" className="df-input" placeholder="مثال: شحن / ضريبة" value={extraChargeName} onChange={(e) => setExtraChargeName(e.target.value)} />
+                </div>
+              </div>
+            </div>
+
+            {isPartialMode && (
+              <div>
+                <label className="df-label">المبلغ المسدد الآن للمورد ({currency})</label>
+                <input type="number" step="any" min="0" className="df-input df-num" placeholder="أدخل الجزء المسدد..." value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} />
+              </div>
+            )}
+
+            <InvoiceTotalsBox
+              netLabel="الصافي للتوريد"
+              netValue={finalTotal}
+              currency={currency}
+              rows={[
+                { label: 'عدد الأصناف / الكميات', value: `${uniqueProductsCount} صنف (${formatQty(totalUnits)})` },
+                { label: 'الإجمالي الفرعي', value: formatMoney(subtotal, currency) },
+                ...(discountAmount > 0 ? [{ label: 'إجمالي الخصم', value: `- ${formatMoney(discountAmount, currency)}`, style: { color: '#b45309' } }] : []),
+                ...(extraChargeAmount > 0
+                  ? [{ label: extraChargeName.trim() || 'إضافة', value: `+ ${formatMoney(extraChargeAmount, currency)}`, style: { color: '#0369a1' } }]
+                  : []),
+                ...(isPartialMode ? [{ label: 'المتبقي (آجل للمورد)', value: formatMoney(partialRemaining, currency), style: { color: '#dc2626' } }] : []),
+                ...(isCreditMode ? [{ label: 'الحالة', value: 'آجل بالكامل', style: { color: '#dc2626' } }] : []),
+              ]}
+            />
+
+            <div className="df-pur-submit-row">
+              <button
+                type="button"
+                className="df-btn df-btn-success"
+                disabled={Boolean(submittingAction) || !supplierId || filledRows.length === 0}
+                onClick={() => handleSaveInvoice(false)}
+              >
+                {submittingAction === 'save' ? <RefreshCw size={15} className="df-spin" /> : <Save size={15} />} حفظ وتوريد
+              </button>
+              <button
+                type="button"
+                className="df-btn df-btn-primary"
+                disabled={Boolean(submittingAction) || !supplierId || filledRows.length === 0}
+                onClick={() => handleSaveInvoice(true)}
+              >
+                {submittingAction === 'print' ? <RefreshCw size={15} className="df-spin" /> : <Printer size={15} />} حفظ وطباعة
+              </button>
+            </div>
+          </div>
+        </aside>
       </div>
 
       {/* نافذة تأكيد تغيير المورد */}
       {pendingSupplierSwitch !== null && (
-        <SwitchSupplierModal
-          itemsCount={filledRows.length}
-          supplierName={selectedSupplier?.name}
-          onCancel={() => setPendingSupplierSwitch(null)}
-          onConfirm={() => applySupplierChange(pendingSupplierSwitch)}
-        />
-      )}
-
-      {/* نافذة تفاصيل أصناف فاتورة الشراء */}
-      {selectedInvoice && (
-        <InvoiceDetailsModal
-          invoice={selectedInvoice}
-          items={selectedItems}
-          loading={loadingDetails}
-          onClose={() => {
-            setSelectedInvoice(null);
-            setSelectedItems([]);
-          }}
-          onPrint={() => handlePrintInvoice(selectedInvoice, selectedItems)}
-        />
+        <div className="df-overlay">
+          <div className="df-modal">
+            <div className="df-panel-header">
+              <h3 className="df-panel-title">
+                <AlertTriangle size={16} color="#fbbf24" /> تغيير المورد وتفريغ الفاتورة؟
+              </h3>
+              <button type="button" className="df-modal-close" onClick={() => setPendingSupplierSwitch(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="df-modal-body">
+              <p style={{ margin: 0 }}>
+                تحتوي الفاتورة على <strong>{filledRows.length}</strong> بند من المورد الحالي. سيتم تفريغها عند التبديل.
+              </p>
+            </div>
+            <div className="df-modal-footer">
+              <button type="button" className="df-btn" onClick={() => setPendingSupplierSwitch(null)}>إلغاء</button>
+              <button type="button" className="df-btn df-btn-danger" onClick={() => applySupplierChange(pendingSupplierSwitch)}>تأكيد التبديل</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

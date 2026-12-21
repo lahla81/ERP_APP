@@ -31,6 +31,14 @@ const startAutoCloseShiftsJob = () => {
           [shift.id]
         );
 
+        const deliveryCashRes = await client.query(
+          `SELECT COALESCE(SUM(CASE WHEN COALESCE(delivery_paid_from_drawer, FALSE) = TRUE
+             THEN COALESCE(delivery_fee, 0) ELSE 0 END), 0) AS delivery_cash_paid
+           FROM sales_invoices
+           WHERE shift_id = $1`,
+          [shift.id]
+        );
+
         const cashReturnsRes = await client.query(
           `SELECT
              COALESCE(SUM(
@@ -60,7 +68,8 @@ const startAutoCloseShiftsJob = () => {
         const openingCash = Number(shift.opening_cash || 0);
         const cashSales = Number(cashSalesRes.rows[0]?.cash_sales || 0);
         const cashReturns = Number(cashReturnsRes.rows[0]?.cash_returns || 0);
-        const expectedCash = Number((openingCash + cashSales - cashReturns).toFixed(2));
+        const deliveryCashPaid = Number(deliveryCashRes.rows[0]?.delivery_cash_paid || 0);
+        const expectedCash = Number((openingCash + cashSales - cashReturns - deliveryCashPaid).toFixed(2));
 
         await client.query(
           `UPDATE pos_shifts
