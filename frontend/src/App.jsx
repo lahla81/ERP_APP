@@ -38,6 +38,8 @@ import PosPage from './pages/PosPage';
 import PurchaseReturnsPage from './pages/PurchaseReturnsPage';
 import CompanySettingsPage from './pages/CompanySettingsPage';
 import CustomersPage from './pages/CustomersPage';
+import PaymentVoucherPage from './pages/PaymentVoucherPage';
+import ReceiptVoucherPage from './pages/ReceiptVoucherPage';
 /* --------------------------------------------------------------------------
    1. تنسيقات خاصة بالقائمة الجانبية وشاشات الانتظار فقط
       (باقي الأزرار والجداول والبطاقات والتنبيهات تأتي من styles/daftra.css)
@@ -101,28 +103,7 @@ const PLACEHOLDER_MODULES = {
     ],
     shortcut: { tab: 'pos', label: 'الانتقال مؤقتاً إلى فاتورة بيع (للمرتجع السريع)' },
   },
-  'cash-in': {
-    title: 'توريد مبلغ (سند قبض)',
-    subtitle: 'تسجيل مبلغ وارد للخزينة من حساب عميل أو مورد',
-    category: 'ابدأ فاتورة',
-    Icon: ArrowDownCircle,
-    points: [
-      'تحديد نوع الحساب (عميل أو مورد) ثم اختيار الحساب المطلوب',
-      'تحديد الخزينة المستلمة وطريقة التحصيل والتاريخ والملاحظات',
-      'تحديث رصيد الخزينة وكشف حساب العميل أو المورد تلقائياً',
-    ],
-  },
-  'cash-out': {
-    title: 'صرف مبلغ (سند صرف)',
-    subtitle: 'تسجيل مبلغ منصرف من الخزينة لحساب مورد أو عميل',
-    category: 'ابدأ فاتورة',
-    Icon: ArrowUpCircle,
-    points: [
-      'تحديد نوع الحساب (مورد أو عميل) ثم اختيار الحساب المصروف له',
-      'تحديد الخزينة المصروف منها وتاريخ وسبب الصرف',
-      'خصم المبلغ تلقائياً من رصيد الخزينة وتسجيله في كشف الحساب',
-    ],
-  },
+
   'sales-invoices': {
     title: 'فواتير البيع',
     subtitle: 'عرض والبحث في فواتير البيع المسجلة خلال مدة محددة (من / إلى)',
@@ -799,6 +780,8 @@ function App() {
           {activeTab === 'purchase-returns' && canManageInventory && <PurchaseReturnsPage token={token} />}
           {activeTab === 'company-settings' && canManageUsers && <CompanySettingsPage token={token} />}
           {activeTab === 'customers' && canManageFinance && <CustomersPage token={token} user={user} />}
+          {activeTab === 'cash-out' && canManageFinance && <PaymentVoucherPage />}
+          {activeTab === 'cash-in' && canManageFinance && <ReceiptVoucherPage />}
           {activeTab === 'users' && canManageUsers && (
             <div className="df-page">
               {adminAlert.text && (

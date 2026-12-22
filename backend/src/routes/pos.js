@@ -554,6 +554,8 @@ router.post('/sales', async (req, res) => {
   const userId = getUserId(req);
   const {
     shift_id,
+    customer_id,
+    customerId,
     customer_name = 'عميل نقدي',
     items = [],
     discount = 0,
@@ -568,7 +570,6 @@ router.post('/sales', async (req, res) => {
     is_partial = false,
     partial_method = 'cash',
   } = req.body || {};
-
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ message: 'السلة فارغة، يجب إضافة صنف واحد على الأقل' });
   }
@@ -797,25 +798,48 @@ router.post('/sales', async (req, res) => {
       remainingAmount = 0;
       paymentStatus = 'PAID';
     }
+    const rawCustomerId = customer_id ?? customerId ?? null;
+    let resolvedCustomerId =
+      rawCustomerId !== null &&
+      rawCustomerId !== '' &&
+      Number.isInteger(Number(rawCustomerId)) &&
+      Number(rawCustomerId) > 0
+        ? Number(rawCustomerId)
+        : null;
 
+    if (resolvedCustomerId) {
+      const custCheck = await client.query(`SELECT id FROM customers WHERE id = $1`, [resolvedCustomerId]);
+      if (custCheck.rows.length === 0) resolvedCustomerId = null;
+    }
+
+    if (!resolvedCustomerId && cleanedCustomer && cleanedCustomer !== 'عميل نقدي') {
+      const byNameRes = await client.query(
+        `SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) ORDER BY id ASC LIMIT 1`,
+        [cleanedCustomer]
+      );
+      if (byNameRes.rows.length > 0) {
+        resolvedCustomerId = byNameRes.rows[0].id;
+      }
+    }
     const invoiceNumber = generateInvoiceNumber();
 
     // 4. حفظ رأس الفاتورة
     const invoiceRes = await client.query(
       `INSERT INTO sales_invoices (
-         invoice_number, shift_id, user_id, customer_name,
+         invoice_number, shift_id, user_id, customer_name, customer_id,
          subtotal, discount, delivery_fee, delivery_paid_from_drawer,
          extra_charge_name, extra_charge_rate, extra_charge_value, extra_charge_amount,
          total_amount, payment_method, paid_amount, remaining_amount,
          change_amount, payment_status, status, created_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'COMPLETED', NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'COMPLETED', NOW())
        RETURNING *`,
       [
         invoiceNumber,
         activeShift.id,
         userId,
         finalCustomerName,
+        resolvedCustomerId,
         subtotal,
         Number(discountAmount.toFixed(2)),
         deliveryFeeAmount,

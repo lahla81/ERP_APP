@@ -15,6 +15,8 @@ const purchaseReturnRoutes = require('./routes/purchaseReturns');
 const companyRoutes = require('./routes/company');
 const startAutoCloseShiftsJob = require('./jobs/autoCloseShifts');
 const customersRoutes = require('./routes/customers');
+const treasuryRoutes = require('./routes/treasury');
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
@@ -45,12 +47,14 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/inventory/replenishment', replenishmentRoutes);
-app.use('/api/inventory', inventoryRoutes);
 app.use('/api/purchases', purchaseRoutes);
 app.use('/api/pos', posRoutes);
 app.use('/api/purchase-returns', purchaseReturnRoutes);
 app.use('/api/company', companyRoutes);
 app.use('/api/customers', customersRoutes);
+app.use('/api/inventory', inventoryRoutes);
+app.use('/api/treasury', treasuryRoutes);
+
 // معالجة المسارات غير الموجودة
 app.use('/api', (req, res) => {
   res.status(404).json({ message: 'المسار المطلوب غير موجود' });
