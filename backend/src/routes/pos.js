@@ -12,11 +12,9 @@ const {
 const ALLOWED_PAYMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet', 'credit'];
 const ALLOWED_SETTLEMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
 
-// دالة مساعدة لاستخراج معرّف المستخدم من التوكن بأمان
 const getUserId = (req) =>
   req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
 
-// دالة مساعدة للتحقق من صلاحية الأدمن
 const isAdminUser = (req) => {
   const role = String(req.user?.role ?? req.user?.role_name ?? '').toLowerCase();
   const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
@@ -28,13 +26,11 @@ const isAdminUser = (req) => {
   );
 };
 
-// دالة مساعدة للتحقق من صلاحية إدارة المخزون (لإظهار سعر التكلفة)
 const canManageInventory = (req) => {
   const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
   return isAdminUser(req) || permissions.includes('inventory.manage');
 };
 
-// تسجيل حركة التدقيق بأمان بعد COMMIT حتى لا يُرجِع خطأ وهمياً إذا فشل اللوج
 const safeAudit = async (userId, action, details) => {
   if (typeof logAudit !== 'function' || !userId) return;
   try {
@@ -44,7 +40,6 @@ const safeAudit = async (userId, action, details) => {
   }
 };
 
-// دالة مساعدة لتوليد رقم فاتورة فريد غير قابل للتصادم
 const generateInvoiceNumber = () => {
   const now = new Date();
   const datePart = [
@@ -57,7 +52,6 @@ const generateInvoiceNumber = () => {
   return `INV-${datePart}-${timeTail}${randPart}`;
 };
 
-// حساب السعر الفعلي للصنف (الخصم يُطبَّق فقط إذا كان موجباً وأقل من سعر البيع)
 const getEffectivePrice = (product) => {
   const salePrice = Number(product.sale_price || 0);
   const discountRaw = product.discount_price;
@@ -73,7 +67,6 @@ const getEffectivePrice = (product) => {
   };
 };
 
-// توحيد حقول الفاتورة المرجعة للواجهة الأمامية
 const formatInvoiceRow = (inv) => ({
   ...inv,
   delivery_fee: Number(inv.delivery_fee || 0),
@@ -95,7 +88,6 @@ const formatInvoiceRow = (inv) => ({
       : 'PAID'),
 });
 
-// تفعيل التحقق من التوكن وصلاحية نقطة البيع على جميع مسارات الكاشير
 router.use(authenticate);
 router.use((req, res, next) => {
   if (isAdminUser(req)) return next();
@@ -109,10 +101,6 @@ router.use((req, res, next) => {
 // 1. إدارة الورديات (POS Shifts)
 // ============================================================
 
-/**
- * GET /api/pos/shifts/active
- * جلب الوردية المفتوحة حالياً للمستخدم المسجل دخوله
- */
 router.get('/shifts/active', async (req, res) => {
   const userId = getUserId(req);
   if (!userId) {
@@ -139,10 +127,6 @@ router.get('/shifts/active', async (req, res) => {
   }
 });
 
-/**
- * GET /api/pos/shifts
- * عرض سجل الورديات (الأدمن يرى الجميع، والكاشير يرى وردياته فقط)
- */
 router.get('/shifts', async (req, res) => {
   const userId = getUserId(req);
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
@@ -173,11 +157,6 @@ router.get('/shifts', async (req, res) => {
   }
 });
 
-/**
- * POST /api/pos/shifts/open
- * فتح وردية جديدة — يستخدم قفل transaction لمنع فتح ورديتين متزامنتين
- * ويرفض الفتح (409) إذا كانت لدى المستخدم وردية مفتوحة بالفعل لإجباره على إغلاقها
- */
 router.post('/shifts/open', async (req, res) => {
   const userId = getUserId(req);
   const openingRaw = req.body?.opening_cash ?? req.body?.openingCash ?? 0;
@@ -193,8 +172,6 @@ router.post('/shifts/open', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-
-    // منع السباق (Race Condition) لنفس المستخدم عند النقر المزدوج السريع
     await client.query('SELECT pg_advisory_xact_lock($1)', [Number(userId)]);
 
     const openShift = await client.query(
@@ -238,12 +215,6 @@ router.post('/shifts/open', async (req, res) => {
   }
 });
 
-/**
- * POST /api/pos/shifts/:id/close
- * إغلاق الوردية وحساب النقدية المتوقعة (expected_cash) والمبيعات الآجلة والفرق تلقائياً
- * ملاحظة محاسبية: يحسب المحصَّل الفعلي (paid_amount - change_amount) حتى لا تُحسب
- * الفواتير الآجلة أو الجزء غير المدفوع من فواتير "سداد" كنقدية داخل الدرج.
- */
 router.post('/shifts/:id/close', async (req, res) => {
   const shiftId = Number(req.params.id);
   const userId = getUserId(req);
@@ -284,13 +255,11 @@ router.post('/shifts/:id/close', async (req, res) => {
       return res.status(400).json({ message: 'هذه الوردية مغلقة بالفعل' });
     }
 
-    // إلزام صاحب الوردية بإغلاقها (مع السماح للأدمن عند الضرورة)
     if (userId && Number(shift.user_id) !== Number(userId) && !isAdminUser(req)) {
       await client.query('ROLLBACK');
       return res.status(403).json({ message: 'لا يمكنك إغلاق وردية مفتوحة بواسطة مستخدم آخر' });
     }
 
-    // ملخص المحصَّل الفعلي حسب طريقة الدفع + إجمالي المبيعات الآجلة (remaining_amount)
     const salesSummaryRes = await client.query(
       `SELECT
          COALESCE(SUM(CASE WHEN LOWER(payment_method) = 'cash'
@@ -315,7 +284,6 @@ router.post('/shifts/:id/close', async (req, res) => {
       [shiftId]
     );
 
-    // إجمالي المرتجعات النقدية لفواتير هذه الوردية، بحد أقصى ما دُفع نقداً فعلاً في كل فاتورة
     const cashReturnsRes = await client.query(
       `SELECT
          COALESCE(SUM(
@@ -409,10 +377,6 @@ router.post('/shifts/:id/close', async (req, res) => {
 // 2. المنتجات لشاشة الكاشير
 // ============================================================
 
-/**
- * GET /api/pos/products?q=...
- * جلب المنتجات النشطة مع إخفاء cost_price عن غير مديري المخزون
- */
 router.get('/products', async (req, res) => {
   const search = String(req.query.q ?? '').trim();
   const includeCost = canManageInventory(req);
@@ -454,10 +418,6 @@ router.get('/products', async (req, res) => {
 // 3. المبيعات والفواتير (Sales Invoices)
 // ============================================================
 
-/**
- * GET /api/pos/sales
- * قائمة أحدث الفواتير (مع التصفية بـ shift_id والتأكد من ملكية الوردية لغير الأدمن)
- */
 router.get('/sales', async (req, res) => {
   const userId = getUserId(req);
   const shiftId = req.query.shift_id ? Number(req.query.shift_id) : null;
@@ -504,10 +464,6 @@ router.get('/sales', async (req, res) => {
   }
 });
 
-/**
- * GET /api/pos/sales/:id
- * جلب فاتورة محددة وبنودها — يقبل رقم الفاتورة التسلسلي (id) أو invoice_number
- */
 router.get('/sales/:id', async (req, res) => {
   const identifier = String(req.params.id).trim();
   const isNumeric = /^\d+$/.test(identifier);
@@ -546,10 +502,6 @@ router.get('/sales/:id', async (req, res) => {
   }
 });
 
-/**
- * POST /api/pos/sales
- * إنشاء فاتورة بيع جديدة (نقدي / فيزا / إنستاباي / محفظة / الأجل / سداد جزئي)
- */
 router.post('/sales', async (req, res) => {
   const userId = getUserId(req);
   const {
@@ -564,12 +516,12 @@ router.post('/sales', async (req, res) => {
     extra_charge_name = '',
     extra_charge_rate = 0,
     extra_charge_value = 0,
-    extra_charge_amount,
     payment_method = 'cash',
     paid_amount,
     is_partial = false,
     partial_method = 'cash',
   } = req.body || {};
+
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ message: 'السلة فارغة، يجب إضافة صنف واحد على الأقل' });
   }
@@ -625,7 +577,6 @@ router.post('/sales', async (req, res) => {
   const extraRateAmount = Number(extraRateRaw.toFixed(2));
   const extraValAmount = Number(extraValRaw.toFixed(2));
 
-  // تجميع الكميات حسب product_id لمنع تجاوز المخزون عند تكرار الصنف داخل نفس الطلب
   const aggregatedQty = new Map();
   for (const rawItem of items) {
     const productId = Number(rawItem.product_id ?? rawItem.id);
@@ -640,7 +591,6 @@ router.post('/sales', async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // 1. التحقق من الوردية المفتوحة وملكيتها
     let activeShift = null;
     if (shift_id) {
       const parsedShiftId = Number(shift_id);
@@ -674,7 +624,6 @@ router.post('/sales', async (req, res) => {
       return res.status(400).json({ message: 'يجب فتح وردية أولاً قبل إتمام عملية البيع' });
     }
 
-    // 2. التحقق من المنتجات والمخزون وحساب الإجمالي من قاعدة البيانات
     const preparedItems = [];
     let subtotal = 0;
 
@@ -728,17 +677,15 @@ router.post('/sales', async (req, res) => {
     }
 
     const baseAfterDiscount = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
-    const computedExtraAmount = Number(
+    const extraChargeFinal = Number(
       (extraValAmount + (baseAfterDiscount * extraRateAmount) / 100).toFixed(2)
     );
-    const extraChargeFinal = computedExtraAmount;
     const extraChargeTitle =
       extraChargeFinal > 0 ? (String(extra_charge_name || '').trim().slice(0, 100) || 'إضافة') : '';
     const totalAmount = Number(
       (baseAfterDiscount + deliveryFeeAmount + extraChargeFinal).toFixed(2)
     );
 
-    // 3. احتساب المسدد والمتبقي والباقي وحالة السداد
     let effectivePaid = totalAmount;
     let remainingAmount = 0;
     let changeAmount = 0;
@@ -798,6 +745,7 @@ router.post('/sales', async (req, res) => {
       remainingAmount = 0;
       paymentStatus = 'PAID';
     }
+
     const rawCustomerId = customer_id ?? customerId ?? null;
     let resolvedCustomerId =
       rawCustomerId !== null &&
@@ -821,9 +769,9 @@ router.post('/sales', async (req, res) => {
         resolvedCustomerId = byNameRes.rows[0].id;
       }
     }
+
     const invoiceNumber = generateInvoiceNumber();
 
-    // 4. حفظ رأس الفاتورة
     const invoiceRes = await client.query(
       `INSERT INTO sales_invoices (
          invoice_number, shift_id, user_id, customer_name, customer_id,
@@ -860,7 +808,6 @@ router.post('/sales', async (req, res) => {
     const invoice = invoiceRes.rows[0];
     const insertedItems = [];
 
-    // 5. حفظ البنود + الخصم التلقائي من التشغيلة الأقدم / الأقرب انتهاءً (FEFO -> FIFO) + تسجيل حركة المخزون
     for (const item of preparedItems) {
       const { allocations, weighted_unit_cost } = await deductFromOldestBatches(
         client,
@@ -890,7 +837,6 @@ router.post('/sales', async (req, res) => {
       const savedSaleItem = itemRes.rows[0];
       insertedItems.push(savedSaleItem);
 
-      // ربط بند الفاتورة بالتشغيلات التي تم الخصم منها فعلياً لضمان دقة المرتجع
       for (const alloc of allocations) {
         await client.query(
           `INSERT INTO sales_item_batches (sale_item_id, batch_id, quantity, returned_quantity)
@@ -956,10 +902,6 @@ router.post('/sales', async (req, res) => {
 // 4. المرتجعات الجزئية والكلية (Partial / Full Returns)
 // ============================================================
 
-/**
- * POST /api/pos/sales/:id/return-items
- * تنفيذ مرتجع جزئي أو كلي لبنود فاتورة مع إرجاع الكميات للمخزون وتسجيل الحركة
- */
 router.post('/sales/:id/return-items', async (req, res) => {
   const userId = getUserId(req);
   const identifier = String(req.params.id).trim();
@@ -974,7 +916,6 @@ router.post('/sales/:id/return-items', async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // 1. جلب الفاتورة وقفلها لمنع التعديل المتزامن
     const invRes = await client.query(
       isNumeric
         ? `SELECT * FROM sales_invoices WHERE id = $1 FOR UPDATE`
@@ -1013,7 +954,6 @@ router.post('/sales/:id/return-items', async (req, res) => {
       remainingById.set(Number(row.id), remaining);
     }
 
-    // حساب نسبة الخصم المطبقة على الفاتورة الأصلية حتى لا يُرد مبلغ أكبر مما دُفع
     const invoiceSubtotal = Number(invoice.subtotal || 0);
     const invoiceTotal = Number(invoice.total_amount || 0);
     const discountRatio = invoiceSubtotal > 0 ? invoiceTotal / invoiceSubtotal : 1;
@@ -1058,7 +998,6 @@ router.post('/sales/:id/return-items', async (req, res) => {
         [qty, saleItem.id]
       );
 
-      // إعادة الكمية المرتجعة لنفس التشغيلات التي خُصمت منها الفاتورة الأصلية (ويزامن products تلقائياً)
       await restoreBatchesForSaleReturn(client, saleItem, qty);
 
       await client.query(
@@ -1091,19 +1030,28 @@ router.post('/sales/:id/return-items', async (req, res) => {
 
     const allReturned = Array.from(remainingById.values()).every((rem) => rem <= 0);
     const newStatus = allReturned ? 'RETURNED' : 'PARTIAL_RETURN';
+    const roundedRefund = Number(totalRefund.toFixed(2));
+
+    const currentRemaining = Number(invoice.remaining_amount || 0);
+    const nextRemaining =
+      currentRemaining > 0 ? Math.max(0, Number((currentRemaining - roundedRefund).toFixed(2))) : 0;
+    const nextPaymentStatus =
+      currentRemaining > 0 ? (nextRemaining === 0 ? 'PAID' : 'PARTIAL') : invoice.payment_status || 'PAID';
 
     await client.query(
       `UPDATE sales_invoices
-       SET status = $1
-       WHERE id = $2`,
-      [newStatus, invoice.id]
+       SET status = $1,
+           remaining_amount = $2,
+           payment_status = $3
+       WHERE id = $4`,
+      [newStatus, nextRemaining, nextPaymentStatus, invoice.id]
     );
 
     await client.query('COMMIT');
     await safeAudit(
       userId,
       'RETURN_SALE',
-      `مرتجع (${newStatus}) على فاتورة ${invoice.invoice_number} بقيمة ${totalRefund.toFixed(2)} (${normalizedRefund})`
+      `مرتجع (${newStatus}) على فاتورة ${invoice.invoice_number} بقيمة ${roundedRefund.toFixed(2)} (${normalizedRefund}) | المتبقي: ${nextRemaining.toFixed(2)}`
     );
 
     res.json({
@@ -1113,8 +1061,10 @@ router.post('/sales/:id/return-items', async (req, res) => {
       invoice_id: invoice.id,
       invoice_number: invoice.invoice_number,
       status: newStatus,
+      remaining_amount: nextRemaining,
+      payment_status: nextPaymentStatus,
       refund_method: normalizedRefund,
-      total_refund: Number(totalRefund.toFixed(2)),
+      total_refund: roundedRefund,
       returned_items: returnedSummary,
     });
   } catch (err) {

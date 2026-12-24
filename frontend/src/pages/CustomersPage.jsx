@@ -19,163 +19,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { formatDateTime, formatMoney, formatQty, PAYMENT_LABELS } from '../utils/format';
-
-const CUSTOMERS_STYLES = `
-.df-cust-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 12px;
-  background: #f8fafc;
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  margin-top: 10px;
-}
-.df-cust-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--df-navy);
-  cursor: pointer;
-}
-.df-cust-check input { width: 16px; height: 16px; cursor: pointer; }
-.df-cust-actions { display: inline-flex; gap: 4px; align-items: center; justify-content: center; flex-wrap: nowrap; }
-.df-cust-inv-card {
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  overflow: hidden;
-  margin-bottom: 10px;
-}
-.df-cust-inv-head {
-  background: #f1f5f9;
-  padding: 8px 12px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-.df-cust-cat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-.df-cust-cat-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: #f1f5f9;
-  border: 1px solid var(--df-border);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--df-navy);
-}
-.df-cust-cat-chip button {
-  border: 0;
-  background: transparent;
-  color: #dc2626;
-  cursor: pointer;
-  display: inline-flex;
-  padding: 0;
-}
-.df-cust-select { position: relative; width: 100%; }
-.df-cust-select-trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 38px;
-  padding: 6px 10px;
-  background: #fff;
-  border: 1px solid var(--df-border-strong);
-  border-radius: var(--df-radius-md);
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--df-navy);
-  cursor: pointer;
-  text-align: right;
-}
-.df-cust-select-trigger.is-empty { color: #94a3b8; }
-.df-cust-select-menu {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 60;
-  background: #fff;
-  border: 1px solid var(--df-border-strong);
-  border-radius: var(--df-radius-md);
-  box-shadow: 0 -10px 25px rgba(15, 23, 42, 0.14);
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 4px;
-}
-.df-cust-select-new {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 0;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f0f9ff;
-  color: #0369a1;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 700;
-  border-radius: 6px 6px 0 0;
-  cursor: pointer;
-  text-align: right;
-}
-.df-cust-select-new:hover { background: #e0f2fe; }
-.df-cust-select-add-box {
-  display: flex;
-  gap: 6px;
-  padding: 6px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
-.df-cust-select-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-}
-.df-cust-select-row:hover { background: #f1f5f9; }
-.df-cust-select-name {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  text-align: right;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--df-navy);
-  cursor: pointer;
-  padding: 2px 0;
-}
-.df-cust-select-icons { display: inline-flex; gap: 4px; align-items: center; }
-.df-cust-icon-btn {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 3px;
-  border-radius: 4px;
-  display: inline-flex;
-  color: #64748b;
-}
-.df-cust-icon-btn:hover { background: #e2e8f0; color: var(--df-navy); }
-.df-cust-icon-btn.is-danger:hover { background: #fee2e2; color: #dc2626; }
-`;
+import { buildCustomerLedger } from '../utils/ledger';
+import '../styles/customers.css';
 
 const EMPTY_FORM = {
   name: '',
@@ -194,19 +39,17 @@ export default function CustomersPage() {
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-
   const [expandedInvoices, setExpandedInvoices] = useState({});
-
-  // اختيار واحد فقط من خانات Checkbox (أو 'all' عند إلغاء التحديد)
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'creditors' | 'debtors' | 'inactive'
+  const [filterMode, setFilterMode] = useState('all');
 
   const [ledgerModal, setLedgerModal] = useState({
     open: false,
-    mode: 'summary', // 'summary' | 'detailed'
+    mode: 'summary',
     loading: false,
     customer: null,
     fromDate: '',
     toDate: '',
+    rawData: { invoices: [], payments: [], vouchers: [] },
     rows: [],
     openingBalance: 0,
     totalDebit: 0,
@@ -214,7 +57,6 @@ export default function CustomersPage() {
     closingBalance: 0,
   });
 
-  // إدارة التصنيفات اليدوية + قائمة منسدلة مخصصة
   const [categories, setCategories] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(CATEGORIES_STORAGE_KEY) || 'null');
@@ -225,7 +67,6 @@ export default function CustomersPage() {
   });
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
-
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
   const [addingNewCat, setAddingNewCat] = useState(false);
   const [inlineNewCat, setInlineNewCat] = useState('');
@@ -234,24 +75,19 @@ export default function CustomersPage() {
   const catSelectRef = useRef(null);
 
   const [message, setMessage] = useState({ type: '', text: '' });
-
-  // نافذة إضافة / تعديل عميل
   const [formModal, setFormModal] = useState({ open: false, editing: null });
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [savingForm, setSavingForm] = useState(false);
 
-  // نافذة حذف عميل
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // نافذة تحصيل / سداد
   const [paymentTarget, setPaymentTarget] = useState(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
 
-  // نافذة كشف الحساب بالأصناف
   const [statementState, setStatementState] = useState({
     open: false,
     loading: false,
@@ -259,6 +95,7 @@ export default function CustomersPage() {
     invoices: [],
     payments: [],
   });
+
   const [importModal, setImportModal] = useState({
     open: false,
     fileName: '',
@@ -269,6 +106,7 @@ export default function CustomersPage() {
     saving: false,
   });
   const importFileInputRef = useRef(null);
+
   const showAlert = useCallback((type, text) => {
     setMessage({ type, text });
     if (type === 'error') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -304,9 +142,7 @@ export default function CustomersPage() {
     e.preventDefault();
     const clean = newCategoryName.trim();
     if (!clean) return;
-    if (!categories.includes(clean)) {
-      saveCategoriesList([...categories, clean]);
-    }
+    if (!categories.includes(clean)) saveCategoriesList([...categories, clean]);
     setNewCategoryName('');
   };
 
@@ -317,9 +153,7 @@ export default function CustomersPage() {
   const handleCreateInlineCat = () => {
     const clean = inlineNewCat.trim();
     if (!clean) return;
-    if (!categories.includes(clean)) {
-      saveCategoriesList([clean, ...categories]);
-    }
+    if (!categories.includes(clean)) saveCategoriesList([clean, ...categories]);
     setFormData((p) => ({ ...p, category: clean }));
     setInlineNewCat('');
     setAddingNewCat(false);
@@ -331,18 +165,14 @@ export default function CustomersPage() {
     if (!clean) return;
     const next = categories.map((item) => (item === oldCat ? clean : item));
     saveCategoriesList(Array.from(new Set(next)));
-    if (formData.category === oldCat) {
-      setFormData((p) => ({ ...p, category: clean }));
-    }
+    if (formData.category === oldCat) setFormData((p) => ({ ...p, category: clean }));
     setEditingCat(null);
     setEditingCatValue('');
   };
 
   const handleDeleteInlineCat = (cat) => {
     saveCategoriesList(categories.filter((item) => item !== cat));
-    if (formData.category === cat) {
-      setFormData((p) => ({ ...p, category: '' }));
-    }
+    if (formData.category === cat) setFormData((p) => ({ ...p, category: '' }));
   };
 
   const closeFormModal = () => {
@@ -365,9 +195,7 @@ export default function CustomersPage() {
       });
       setCustomers(Array.isArray(data) ? data : []);
     } catch (err) {
-      if (err.status !== 401) {
-        showAlert('error', err.message || 'تعذر تحميل حسابات العملاء');
-      }
+      if (err.status !== 401) showAlert('error', err.message || 'تعذر تحميل حسابات العملاء');
     } finally {
       setLoading(false);
     }
@@ -426,9 +254,7 @@ export default function CustomersPage() {
         await api.post('/customers', payload);
         showAlert('success', 'تم إضافة العميل بنجاح');
       }
-      if (!categories.includes(cleanCategory)) {
-        saveCategoriesList([...categories, cleanCategory]);
-      }
+      if (!categories.includes(cleanCategory)) saveCategoriesList([...categories, cleanCategory]);
       closeFormModal();
       loadCustomers();
     } catch (err) {
@@ -480,128 +306,7 @@ export default function CustomersPage() {
   };
 
   const toggleInvoiceItems = (invoiceId) => {
-    setExpandedInvoices((prev) => ({
-      ...prev,
-      [invoiceId]: !prev[invoiceId],
-    }));
-  };
-
-  const buildCustomerLedger = (customer, invoices = [], payments = [], vouchers = [], fromDate = '', toDate = '') => {
-    const opening = Number(customer?.opening_balance || 0);
-    const events = [];
-
-    for (const inv of invoices) {
-      const dt = new Date(inv.created_at);
-      const total = Number(inv.total_amount || 0);
-      const paid = Number(inv.paid_amount || 0);
-      events.push({
-        key: `inv-${inv.id}`,
-        dateObj: dt,
-        typeLabel: 'بيع آجل',
-        badgeCls: 'df-badge-success',
-        debit: total,
-        credit: paid > 0 ? paid : 0,
-        refNo: inv.invoice_number || `#${inv.id}`,
-        notes: inv.notes || '',
-      });
-    }
-
-    for (const pay of payments) {
-      const dt = new Date(pay.created_at);
-      const amt = Number(pay.amount || 0);
-      events.push({
-        key: `pay-${pay.id}`,
-        dateObj: dt,
-        typeLabel: 'قبض',
-        badgeCls: 'df-badge-info',
-        debit: 0,
-        credit: amt,
-        refNo: pay.voucher_id ? `V-${pay.voucher_id}` : `P-${pay.id}`,
-        notes: pay.notes || PAYMENT_LABELS[pay.payment_method] || pay.payment_method || '',
-      });
-    }
-
-    for (const v of vouchers) {
-      const vType = String(v.voucher_type || '').toLowerCase();
-      const amt = Number(v.amount || 0);
-      const dt = new Date(v.voucher_datetime || v.created_at);
-      if (vType === 'in') {
-        const isDup = payments.some(
-          (p) =>
-            Number(p.amount) === amt &&
-            Math.abs(new Date(p.created_at).getTime() - dt.getTime()) < 60_000
-        );
-        if (isDup) continue;
-        events.push({
-          key: `v-in-${v.id}`,
-          dateObj: dt,
-          typeLabel: 'قبض',
-          badgeCls: 'df-badge-info',
-          debit: 0,
-          credit: amt,
-          refNo: `V-${v.id}`,
-          notes: v.notes || 'سند قبض',
-        });
-      } else if (vType === 'out') {
-        events.push({
-          key: `v-out-${v.id}`,
-          dateObj: dt,
-          typeLabel: 'صرف',
-          badgeCls: 'df-badge-warning',
-          debit: amt,
-          credit: 0,
-          refNo: `V-${v.id}`,
-          notes: v.notes || 'سند صرف',
-        });
-      }
-    }
-
-    events.sort((a, b) => a.dateObj - b.dateObj);
-
-    const fromTs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
-    const toTs = toDate ? new Date(`${toDate}T23:59:59`).getTime() : null;
-
-    let running = opening;
-    const filteredRows = [];
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    for (const ev of events) {
-      const ts = ev.dateObj.getTime();
-      const beforeRange = fromTs !== null && ts < fromTs;
-      const afterRange = toTs !== null && ts > toTs;
-
-      if (beforeRange) {
-        running = Number((running + ev.debit - ev.credit).toFixed(2));
-        continue;
-      }
-      if (afterRange) continue;
-
-      running = Number((running + ev.debit - ev.credit).toFixed(2));
-      totalDebit = Number((totalDebit + ev.debit).toFixed(2));
-      totalCredit = Number((totalCredit + ev.credit).toFixed(2));
-
-      filteredRows.push({
-        ...ev,
-        balance: running,
-      });
-    }
-
-    const baseOpening =
-      fromTs !== null
-        ? opening +
-          (filteredRows.length
-            ? filteredRows[0].balance - filteredRows[0].debit + filteredRows[0].credit - opening
-            : 0)
-        : opening;
-
-    return {
-      openingBalance: baseOpening,
-      rows: filteredRows,
-      totalDebit,
-      totalCredit,
-      closingBalance: running,
-    };
+    setExpandedInvoices((prev) => ({ ...prev, [invoiceId]: !prev[invoiceId] }));
   };
 
   const openLedgerStatement = async (cust, mode = 'summary') => {
@@ -613,6 +318,7 @@ export default function CustomersPage() {
         customer: cust,
         fromDate: '',
         toDate: '',
+        rawData: { invoices: [], payments: [], vouchers: [] },
         rows: [],
         openingBalance: Number(cust.opening_balance || 0),
         totalDebit: 0,
@@ -628,6 +334,8 @@ export default function CustomersPage() {
       mode: 'summary',
       loading: true,
       customer: cust,
+      fromDate: '',
+      toDate: '',
       rows: [],
     }));
 
@@ -638,17 +346,40 @@ export default function CustomersPage() {
       const payments = Array.isArray(data?.payments) ? data.payments : [];
       const vouchers = Array.isArray(data?.vouchers) ? data.vouchers : [];
 
-      const ledger = buildCustomerLedger(customer, invoices, payments, vouchers);
+      const ledger = buildCustomerLedger(customer, invoices, payments, vouchers, '', '', PAYMENT_LABELS);
       setLedgerModal((prev) => ({
         ...prev,
         loading: false,
         customer,
+        rawData: { invoices, payments, vouchers },
         ...ledger,
       }));
     } catch (err) {
       setLedgerModal((prev) => ({ ...prev, loading: false }));
       if (err.status !== 401) showAlert('error', err.message || 'تعذر جلب كشف الحساب المختصر');
     }
+  };
+
+  const handleLedgerDateChange = (field, value) => {
+    setLedgerModal((prev) => {
+      const nextFrom = field === 'fromDate' ? value : prev.fromDate;
+      const nextTo = field === 'toDate' ? value : prev.toDate;
+      const ledger = buildCustomerLedger(
+        prev.customer,
+        prev.rawData.invoices,
+        prev.rawData.payments,
+        prev.rawData.vouchers,
+        nextFrom,
+        nextTo,
+        PAYMENT_LABELS
+      );
+      return {
+        ...prev,
+        fromDate: nextFrom,
+        toDate: nextTo,
+        ...ledger,
+      };
+    });
   };
 
   const openStatement = async (cust) => {
@@ -680,6 +411,7 @@ export default function CustomersPage() {
       const res = await fetch(`/api/customers/export?${params.toString()}`, {
         headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
       });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error('تعذر تصدير الملف');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -697,21 +429,10 @@ export default function CustomersPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setImportModal((p) => ({
-      ...p,
-      open: true,
-      fileName: file.name,
-      loading: true,
-      errors: [],
-    }));
-
+    setImportModal((p) => ({ ...p, open: true, fileName: file.name, loading: true, errors: [] }));
     try {
       const csvText = await file.text();
-      const res = await api.post('/customers/import', {
-        csv_text: csvText,
-        dry_run: true,
-      });
-
+      const res = await api.post('/customers/import', { csv_text: csvText, dry_run: true });
       setImportModal((p) => ({
         ...p,
         loading: false,
@@ -721,32 +442,35 @@ export default function CustomersPage() {
       }));
     } catch (err) {
       setImportModal((p) => ({ ...p, loading: false }));
-      if (err.status !== 401) {
-        showAlert('error', err.message || 'تعذر قراءة أو معاينة ملف الاستيراد');
-      }
+      if (err.status !== 401) showAlert('error', err.message || 'تعذر قراءة أو معاينة ملف الاستيراد');
     } finally {
       e.target.value = '';
     }
   };
 
   const handleRemoveImportRow = (rowNum) => {
-    setImportModal((p) => ({
-      ...p,
-      rows: p.rows.filter((r) => r.row !== rowNum),
-    }));
+    setImportModal((p) => {
+      const nextRows = p.rows.filter((r) => r.row !== rowNum);
+      return {
+        ...p,
+        rows: nextRows,
+        summary: p.summary
+          ? {
+              ...p.summary,
+              valid: nextRows.length,
+              inserts: nextRows.filter((r) => r.action === 'insert').length,
+              updates: nextRows.filter((r) => r.action === 'update').length,
+            }
+          : null,
+      };
+    });
   };
 
   const handleConfirmImport = async () => {
-    if (!importModal.rows.length) {
-      return showAlert('error', 'لا توجد صفوف متبقية للاعتماد');
-    }
-
+    if (!importModal.rows.length) return showAlert('error', 'لا توجد صفوف متبقية للاعتماد');
     setImportModal((p) => ({ ...p, saving: true }));
     try {
-      const res = await api.post('/customers/import', {
-        rows: importModal.rows,
-        dry_run: false,
-      });
+      const res = await api.post('/customers/import', { rows: importModal.rows, dry_run: false });
       showAlert('success', res?.message || 'تم استيراد العملاء بنجاح');
       setImportModal({
         open: false,
@@ -760,16 +484,12 @@ export default function CustomersPage() {
       loadCustomers();
     } catch (err) {
       setImportModal((p) => ({ ...p, saving: false }));
-      if (err.status !== 401) {
-        showAlert('error', err.message || 'تعذر اعتماد الاستيراد');
-      }
+      if (err.status !== 401) showAlert('error', err.message || 'تعذر اعتماد الاستيراد');
     }
   };
 
   return (
     <div className="df-page">
-      <style>{CUSTOMERS_STYLES}</style>
-
       <header className="df-topbar">
         <div className="df-topbar-brand">
           <div className="df-topbar-icon"><Users size={20} /></div>
@@ -837,7 +557,6 @@ export default function CustomersPage() {
         </div>
       </div>
 
-      {/* البحث + 3 Checkbox (اختيار واحد فقط) */}
       <section className="df-panel" style={{ marginBottom: 12 }}>
         <div className="df-panel-body">
           <div className="df-input-wrap">
@@ -853,36 +572,21 @@ export default function CustomersPage() {
 
           <div className="df-cust-filters">
             <label className="df-cust-check">
-              <input
-                type="checkbox"
-                checked={filterMode === 'creditors'}
-                onChange={() => toggleFilterMode('creditors')}
-              />
+              <input type="checkbox" checked={filterMode === 'creditors'} onChange={() => toggleFilterMode('creditors')} />
               إظهار الدائنين فقط (لهم رصيد)
             </label>
-
             <label className="df-cust-check">
-              <input
-                type="checkbox"
-                checked={filterMode === 'debtors'}
-                onChange={() => toggleFilterMode('debtors')}
-              />
+              <input type="checkbox" checked={filterMode === 'debtors'} onChange={() => toggleFilterMode('debtors')} />
               إظهار المدينين فقط (عليهم رصيد)
             </label>
-
             <label className="df-cust-check">
-              <input
-                type="checkbox"
-                checked={filterMode === 'inactive'}
-                onChange={() => toggleFilterMode('inactive')}
-              />
+              <input type="checkbox" checked={filterMode === 'inactive'} onChange={() => toggleFilterMode('inactive')} />
               إظهار الحسابات غير النشطة (أكثر من 6 أشهر)
             </label>
           </div>
         </div>
       </section>
 
-      {/* جدول العملاء */}
       <section className="df-panel">
         <div className="df-panel-body">
           <div className="df-table-wrap">
@@ -897,18 +601,14 @@ export default function CustomersPage() {
                   <th className="df-text-center">الرصيد (دائن / مدين)</th>
                   <th className="df-text-center">التصنيف</th>
                   <th className="df-text-center">آخر فاتورة بيع</th>
-                  <th className="df-text-center" style={{ minWidth: 275 }}>إجراءات</th>
+                  <th className="df-text-center" style={{ minWidth: 320 }}>إجراءات</th>
                 </tr>
               </thead>
               <tbody>
                 {loading && customers.length === 0 ? (
-                  <tr>
-                    <td colSpan="9" className="df-empty"><RefreshCw size={20} className="df-spin" /></td>
-                  </tr>
+                  <tr><td colSpan="9" className="df-empty"><RefreshCw size={20} className="df-spin" /></td></tr>
                 ) : customers.length === 0 ? (
-                  <tr>
-                    <td colSpan="9" className="df-empty">لا توجد حسابات مطابقة للبحث أو التصفية.</td>
-                  </tr>
+                  <tr><td colSpan="9" className="df-empty">لا توجد حسابات مطابقة للبحث أو التصفية.</td></tr>
                 ) : (
                   customers.map((c) => {
                     const bal = Number(c.balance || 0);
@@ -944,9 +644,7 @@ export default function CustomersPage() {
                               <div className="df-mono" style={{ fontSize: 11.5, fontWeight: 700, color: '#1b2a4a' }}>
                                 {c.last_invoice_number || 'فاتورة'}
                               </div>
-                              <div style={{ fontSize: 10.5, color: '#64748b' }}>
-                                {formatDateTime(c.last_invoice_at)}
-                              </div>
+                              <div style={{ fontSize: 10.5, color: '#64748b' }}>{formatDateTime(c.last_invoice_at)}</div>
                             </div>
                           ) : (
                             <span style={{ color: '#94a3b8' }}>لا يوجد</span>
@@ -958,9 +656,17 @@ export default function CustomersPage() {
                               type="button"
                               className="df-btn df-btn-soft-primary df-btn-sm"
                               onClick={() => openLedgerStatement(c, 'summary')}
-                              title="كشف حساب مختصر (فواتير البيع والصرف والقبض)"
+                              title="كشف حساب مختصر"
                             >
                               <FileText size={13} /> مختصر
+                            </button>
+                            <button
+                              type="button"
+                              className="df-btn df-btn-sm"
+                              onClick={() => openStatement(c)}
+                              title="كشف حساب بالأصناف"
+                            >
+                              أصناف
                             </button>
                             <button
                               type="button"
@@ -978,12 +684,7 @@ export default function CustomersPage() {
                             >
                               <DollarSign size={13} />
                             </button>
-                            <button
-                              type="button"
-                              className="df-btn df-btn-sm"
-                              onClick={() => openEditModal(c)}
-                              title="تعديل"
-                            >
+                            <button type="button" className="df-btn df-btn-sm" onClick={() => openEditModal(c)} title="تعديل">
                               <Pencil size={13} />
                             </button>
                             <button
@@ -1006,7 +707,6 @@ export default function CustomersPage() {
         </div>
       </section>
 
-      {/* نافذة إضافة / تعديل عميل */}
       {formModal.open && (
         <div className="df-overlay">
           <div className="df-modal">
@@ -1059,10 +759,7 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             className="df-cust-select-new"
-                            onClick={() => {
-                              setAddingNewCat(true);
-                              setEditingCat(null);
-                            }}
+                            onClick={() => { setAddingNewCat(true); setEditingCat(null); }}
                           >
                             <Plus size={14} /> تصنيف جديد
                           </button>
@@ -1077,26 +774,16 @@ export default function CustomersPage() {
                               onChange={(e) => setInlineNewCat(e.target.value)}
                               autoFocus
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCreateInlineCat();
-                                }
+                                if (e.key === 'Enter') { e.preventDefault(); handleCreateInlineCat(); }
                               }}
                             />
-                            <button
-                              type="button"
-                              className="df-btn df-btn-primary df-btn-sm"
-                              onClick={handleCreateInlineCat}
-                            >
+                            <button type="button" className="df-btn df-btn-primary df-btn-sm" onClick={handleCreateInlineCat}>
                               <Check size={13} />
                             </button>
                             <button
                               type="button"
                               className="df-btn df-btn-sm"
-                              onClick={() => {
-                                setAddingNewCat(false);
-                                setInlineNewCat('');
-                              }}
+                              onClick={() => { setAddingNewCat(false); setInlineNewCat(''); }}
                             >
                               <X size={13} />
                             </button>
@@ -1115,28 +802,14 @@ export default function CustomersPage() {
                                   onChange={(e) => setEditingCatValue(e.target.value)}
                                   autoFocus
                                   onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      handleSaveEditCat(cat);
-                                    }
+                                    if (e.key === 'Enter') { e.preventDefault(); handleSaveEditCat(cat); }
                                   }}
                                 />
                                 <div className="df-cust-select-icons">
-                                  <button
-                                    type="button"
-                                    className="df-cust-icon-btn"
-                                    style={{ color: '#15803d' }}
-                                    onClick={() => handleSaveEditCat(cat)}
-                                    title="حفظ"
-                                  >
+                                  <button type="button" className="df-cust-icon-btn" style={{ color: '#15803d' }} onClick={() => handleSaveEditCat(cat)} title="حفظ">
                                     <Check size={14} />
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="df-cust-icon-btn"
-                                    onClick={() => setEditingCat(null)}
-                                    title="إلغاء"
-                                  >
+                                  <button type="button" className="df-cust-icon-btn" onClick={() => setEditingCat(null)} title="إلغاء">
                                     <X size={14} />
                                   </button>
                                 </div>
@@ -1146,10 +819,7 @@ export default function CustomersPage() {
                                 <button
                                   type="button"
                                   className="df-cust-select-name"
-                                  onClick={() => {
-                                    setFormData((p) => ({ ...p, category: cat }));
-                                    setCatDropdownOpen(false);
-                                  }}
+                                  onClick={() => { setFormData((p) => ({ ...p, category: cat })); setCatDropdownOpen(false); }}
                                 >
                                   {cat}
                                 </button>
@@ -1157,21 +827,12 @@ export default function CustomersPage() {
                                   <button
                                     type="button"
                                     className="df-cust-icon-btn"
-                                    onClick={() => {
-                                      setEditingCat(cat);
-                                      setEditingCatValue(cat);
-                                      setAddingNewCat(false);
-                                    }}
+                                    onClick={() => { setEditingCat(cat); setEditingCatValue(cat); setAddingNewCat(false); }}
                                     title="تعديل التصنيف"
                                   >
                                     <Pencil size={13} />
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="df-cust-icon-btn is-danger"
-                                    onClick={() => handleDeleteInlineCat(cat)}
-                                    title="حذف التصنيف"
-                                  >
+                                  <button type="button" className="df-cust-icon-btn is-danger" onClick={() => handleDeleteInlineCat(cat)} title="حذف التصنيف">
                                     <Trash2 size={13} />
                                   </button>
                                 </div>
@@ -1187,6 +848,10 @@ export default function CustomersPage() {
                     <input type="number" step="any" className="df-input df-num" value={formData.opening_balance} onChange={(e) => setFormData((p) => ({ ...p, opening_balance: e.target.value }))} />
                   </div>
                 </div>
+                <div>
+                  <label className="df-label">ملاحظات</label>
+                  <input type="text" className="df-input" value={formData.notes} onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))} placeholder="اختياري..." />
+                </div>
               </div>
               <div className="df-modal-footer">
                 <button type="button" className="df-btn" onClick={closeFormModal}>إلغاء</button>
@@ -1199,7 +864,6 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* نافذة إدارة التصنيفات المحفوظة */}
       {catModalOpen && (
         <div className="df-overlay">
           <div className="df-modal">
@@ -1209,24 +873,14 @@ export default function CustomersPage() {
             </div>
             <div className="df-modal-body">
               <form onSubmit={handleAddCategory} style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="text"
-                  className="df-input"
-                  placeholder="اسم تصنيف جديد..."
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                />
-                <button type="submit" className="df-btn df-btn-primary">
-                  <Plus size={14} /> إضافة
-                </button>
+                <input type="text" className="df-input" placeholder="اسم تصنيف جديد..." value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} />
+                <button type="submit" className="df-btn df-btn-primary"><Plus size={14} /> إضافة</button>
               </form>
               <div className="df-cust-cat-chips">
                 {categories.map((cat) => (
                   <span key={cat} className="df-cust-cat-chip">
                     {cat}
-                    <button type="button" onClick={() => handleRemoveCategory(cat)} title="حذف التصنيف">
-                      <X size={13} />
-                    </button>
+                    <button type="button" onClick={() => handleRemoveCategory(cat)} title="حذف التصنيف"><X size={13} /></button>
                   </span>
                 ))}
               </div>
@@ -1238,7 +892,6 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* نافذة تأكيد حذف العميل */}
       {deleteTarget && (
         <div className="df-overlay">
           <div className="df-modal">
@@ -1249,7 +902,7 @@ export default function CustomersPage() {
             <div className="df-modal-body">
               <p style={{ margin: 0 }}>
                 هل أنت متأكد من حذف العميل <strong>{deleteTarget.name}</strong> (#{deleteTarget.id})؟
-                سيتم حذف سجل المدفوعات اليدوية المرتبط به (تظل فواتير المبيعات محفوظة في السجل العام).
+                سيتم حذف سجل المدفوعات اليدوية المرتبط به (يُمنع الحذف إذا كان للعميل فواتير مبيعات).
               </p>
             </div>
             <div className="df-modal-footer">
@@ -1262,7 +915,6 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* نافذة تسجيل دفعة سداد */}
       {paymentTarget && (
         <div className="df-overlay">
           <div className="df-modal">
@@ -1301,7 +953,6 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* نافذة كشف الحساب بالأصناف */}
       {statementState.open && (
         <div className="df-overlay">
           <div className="df-modal df-modal-lg">
@@ -1330,17 +981,11 @@ export default function CustomersPage() {
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                             <span>إجمالي الكمية: <strong>{formatQty(totalQty)}</strong></span>
                             <span>الإجمالي: <strong>{formatMoney(inv.total_amount, 'ج.م')}</strong></span>
-                            <button
-                              type="button"
-                              className="df-btn df-btn-sm"
-                              onClick={() => toggleInvoiceItems(inv.id)}
-                              aria-expanded={isExpanded}
-                            >
+                            <button type="button" className="df-btn df-btn-sm" onClick={() => toggleInvoiceItems(inv.id)} aria-expanded={isExpanded}>
                               {isExpanded ? 'إخفاء الأصناف' : 'إظهار الأصناف'}
                             </button>
                           </span>
                         </div>
-
                         {isExpanded && (
                           <table className="df-table df-table-light">
                             <thead>
@@ -1353,9 +998,7 @@ export default function CustomersPage() {
                             </thead>
                             <tbody>
                               {items.length === 0 ? (
-                                <tr>
-                                  <td colSpan="4" className="df-empty">لا توجد أصناف مسجلة لهذه الفاتورة.</td>
-                                </tr>
+                                <tr><td colSpan="4" className="df-empty">لا توجد أصناف مسجلة لهذه الفاتورة.</td></tr>
                               ) : (
                                 items.map((item) => (
                                   <tr key={item.id}>
@@ -1408,7 +1051,6 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* نافذة كشف الحساب المختصر / المفصل */}
       {ledgerModal.open && (
         <div className="df-overlay">
           <div className="df-modal df-modal-lg">
@@ -1419,11 +1061,7 @@ export default function CustomersPage() {
                   ? `كشف حساب مفصل — ${ledgerModal.customer?.name} (#${ledgerModal.customer?.id})`
                   : `كشف حساب مختصر — ${ledgerModal.customer?.name} (#${ledgerModal.customer?.id})`}
               </h3>
-              <button
-                type="button"
-                className="df-modal-close"
-                onClick={() => setLedgerModal((p) => ({ ...p, open: false }))}
-              >
+              <button type="button" className="df-modal-close" onClick={() => setLedgerModal((p) => ({ ...p, open: false }))}>
                 <X size={18} />
               </button>
             </div>
@@ -1431,13 +1069,23 @@ export default function CustomersPage() {
             <div className="df-modal-body" style={{ maxHeight: '74vh', overflowY: 'auto' }}>
               {ledgerModal.mode === 'detailed' ? (
                 <div className="df-empty" style={{ padding: 28 }}>
-                  التقرير المفصل سيُبنى في الخطوة القادمة؛ الزر جاهز ومربوط بالعميل{' '}
-                  <strong>{ledgerModal.customer?.name}</strong>.
+                  التقرير المفصل سيُبنى في الخطوة القادمة؛ الزر جاهز ومربوط بالعميل <strong>{ledgerModal.customer?.name}</strong>.
                 </div>
               ) : ledgerModal.loading ? (
                 <div className="df-empty"><RefreshCw size={20} className="df-spin" /></div>
               ) : (
                 <>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      من تاريخ:
+                      <input type="date" className="df-input" value={ledgerModal.fromDate} onChange={(e) => handleLedgerDateChange('fromDate', e.target.value)} />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      إلى تاريخ:
+                      <input type="date" className="df-input" value={ledgerModal.toDate} onChange={(e) => handleLedgerDateChange('toDate', e.target.value)} />
+                    </label>
+                  </div>
+
                   <div className="df-stats-grid" style={{ marginBottom: 12 }}>
                     <div className="df-stat-card is-navy">
                       <div className="df-stat-label">رصيد الحساب الحالي</div>
@@ -1478,16 +1126,12 @@ export default function CustomersPage() {
                         </tr>
 
                         {ledgerModal.rows.length === 0 ? (
-                          <tr>
-                            <td colSpan="7" className="df-empty">لا توجد حركات مسجلة لهذا العميل.</td>
-                          </tr>
+                          <tr><td colSpan="7" className="df-empty">لا توجد حركات مسجلة لهذا العميل.</td></tr>
                         ) : (
                           ledgerModal.rows.map((row) => (
                             <tr key={row.key}>
                               <td>{formatDateTime(row.dateObj)}</td>
-                              <td className="df-text-center">
-                                <span className={`df-badge ${row.badgeCls}`}>{row.typeLabel}</span>
-                              </td>
+                              <td className="df-text-center"><span className={`df-badge ${row.badgeCls}`}>{row.typeLabel}</span></td>
                               <td className="df-text-center df-num">{row.debit ? formatMoney(row.debit, 'ج.م') : '0.00'}</td>
                               <td className="df-text-center df-num">{row.credit ? formatMoney(row.credit, 'ج.م') : '0.00'}</td>
                               <td className="df-text-center df-num"><strong>{formatMoney(row.balance, 'ج.م')}</strong></td>
@@ -1504,16 +1148,8 @@ export default function CustomersPage() {
             </div>
 
             <div className="df-modal-footer">
-              <button type="button" className="df-btn" onClick={() => window.print()}>
-                طباعة التقرير
-              </button>
-              <button
-                type="button"
-                className="df-btn"
-                onClick={() => setLedgerModal((p) => ({ ...p, open: false }))}
-              >
-                إغلاق
-              </button>
+              <button type="button" className="df-btn" onClick={() => window.print()}>طباعة التقرير</button>
+              <button type="button" className="df-btn" onClick={() => setLedgerModal((p) => ({ ...p, open: false }))}>إغلاق</button>
             </div>
           </div>
         </div>
@@ -1526,11 +1162,7 @@ export default function CustomersPage() {
               <h3 className="df-panel-title">
                 معاينة استيراد العملاء {importModal.fileName ? `— ${importModal.fileName}` : ''}
               </h3>
-              <button
-                type="button"
-                className="df-modal-close"
-                onClick={() => setImportModal((p) => ({ ...p, open: false }))}
-              >
+              <button type="button" className="df-modal-close" onClick={() => setImportModal((p) => ({ ...p, open: false }))}>
                 <X size={18} />
               </button>
             </div>
@@ -1561,9 +1193,7 @@ export default function CustomersPage() {
                       </thead>
                       <tbody>
                         {importModal.rows.length === 0 ? (
-                          <tr>
-                            <td colSpan="7" className="df-empty">لا توجد صفوف صالحة للمعاينة.</td>
-                          </tr>
+                          <tr><td colSpan="7" className="df-empty">لا توجد صفوف صالحة للمعاينة.</td></tr>
                         ) : (
                           importModal.rows.map((r) => (
                             <tr key={`${r.row}-${r.name}`}>
@@ -1578,11 +1208,7 @@ export default function CustomersPage() {
                               <td className="df-text-center">{r.category || 'عادي'}</td>
                               <td className="df-text-center df-num">{formatMoney(r.opening_balance, 'ج.م')}</td>
                               <td className="df-text-center">
-                                <button
-                                  type="button"
-                                  className="df-btn df-btn-soft-danger df-btn-sm"
-                                  onClick={() => handleRemoveImportRow(r.row)}
-                                >
+                                <button type="button" className="df-btn df-btn-soft-danger df-btn-sm" onClick={() => handleRemoveImportRow(r.row)}>
                                   <Trash2 size={13} /> مسح
                                 </button>
                               </td>
@@ -1608,19 +1234,8 @@ export default function CustomersPage() {
             </div>
 
             <div className="df-modal-footer">
-              <button
-                type="button"
-                className="df-btn"
-                onClick={() => setImportModal((p) => ({ ...p, open: false }))}
-              >
-                إلغاء
-              </button>
-              <button
-                type="button"
-                className="df-btn df-btn-primary"
-                disabled={importModal.saving || importModal.rows.length === 0}
-                onClick={handleConfirmImport}
-              >
+              <button type="button" className="df-btn" onClick={() => setImportModal((p) => ({ ...p, open: false }))}>إلغاء</button>
+              <button type="button" className="df-btn df-btn-primary" disabled={importModal.saving || importModal.rows.length === 0} onClick={handleConfirmImport}>
                 {importModal.saving ? 'جاري الاعتماد...' : 'اعتماد الاستيراد'}
               </button>
             </div>

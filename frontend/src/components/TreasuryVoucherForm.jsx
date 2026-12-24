@@ -2,9 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { formatMoney } from '../utils/format';
+import { useCompany } from '../context/CompanyContext';
 
 const PAYMENT_METHODS = ['درج النقدية', 'فيزا', 'انستاباي', 'محفظة'];
-const toList = (res) => (Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : Array.isArray(res?.items) ? res.items : []);
+
+const toList = (res) =>
+  Array.isArray(res)
+    ? res
+    : Array.isArray(res?.data)
+    ? res.data
+    : Array.isArray(res?.items)
+    ? res.items
+    : [];
 
 const toLocalDatetimeInput = (d = new Date()) => {
   const pad = (n) => String(n).padStart(2, '0');
@@ -12,7 +21,10 @@ const toLocalDatetimeInput = (d = new Date()) => {
 };
 
 export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = true, onSaved }) {
-  const isOut = mode === 'out';
+  const normalizedMode = mode === 'in' ? 'in' : 'out';
+  const isOut = normalizedMode === 'out';
+  const { currency } = useCompany();
+  const activeCurrency = currency || 'ج.م';
 
   const [amount, setAmount] = useState('');
   const [partyType, setPartyType] = useState(isOut ? 'supplier' : 'customer');
@@ -35,10 +47,19 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
   const [msg, setMsg] = useState(null);
 
   useEffect(() => {
+    setPartyType(isOut ? 'supplier' : 'customer');
+    setPartyId('');
+    setCategoryId('');
+    setInvoices([]);
+    setAllocMap({});
+    setMsg(null);
+  }, [isOut]);
+
+  useEffect(() => {
     let active = true;
     Promise.all([
       api.get('/treasury/accounts'),
-      api.get(`/treasury/categories?type=${mode}`),
+      api.get(`/treasury/categories?type=${normalizedMode}`),
       api.get(partyType === 'supplier' ? '/purchases/suppliers' : '/customers'),
     ])
       .then(([tr, cats, pts]) => {
@@ -49,44 +70,73 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
           return found || { id: `fallback-${idx + 1}`, name, balance: 0, _fallback: true };
         });
         setTreasuries(ordered);
-        const firstReal = ordered.find((x) => !x._fallback) || ordered[0];
-        if (firstReal?.id) setTreasuryId(String(firstReal.id));
+        setTreasuryId((prev) => {
+          const stillExists = ordered.some((t) => !t._fallback && String(t.id) === String(prev));
+          if (stillExists) return prev;
+          const firstReal = ordered.find((x) => !x._fallback) || ordered[0];
+          return firstReal?.id ? String(firstReal.id) : '';
+        });
 
         setCategories(toList(cats));
         setParties(toList(pts));
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || err?.status === 401) return;
         setMsg({ type: 'error', text: err?.message || 'تعذر تحميل بيانات الخزينة أو الحسابات.' });
       });
-    return () => { active = false; };
-  }, [mode, partyType]);
+
+    return () => {
+      active = false;
+    };
+  }, [normalizedMode, partyType]);
 
   useEffect(() => {
     let active = true;
     setInvoices([]);
     setAllocMap({});
     if (!partyId) return;
+
     api
       .get('/treasury/open-invoices', { params: { party_type: partyType, party_id: partyId } })
-      .then((rows) => { if (active) setInvoices(toList(rows)); })
-      .catch(() => { if (active) setInvoices([]); });
-    return () => { active = false; };
+      .then((rows) => {
+        if (active) setInvoices(toList(rows));
+      })
+      .catch(() => {
+        if (active) setInvoices([]);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [partyType, partyId]);
 
   const allocatedTotal = useMemo(
-    () => Object.values(allocMap).reduce((s, v) => s + (Number(v) > 0 ? Number(v) : 0), 0),
+    () =>
+      Number(
+        Object.values(allocMap)
+          .reduce((sum, val) => {
+            const num = Number(val);
+            return sum + (Number.isFinite(num) && num > 0 ? num : 0);
+          }, 0)
+          .toFixed(2)
+      ),
     [allocMap]
   );
 
   const autoDistribute = () => {
-    let rem = Number(amount || 0);
+    const amtNum = Number(amount);
+    if (!Number.isFinite(amtNum) || amtNum <= 0) {
+      return setMsg({ type: 'error', text: 'أدخل المبلغ أولاً لتوزيعه تلقائياً على الفواتير.' });
+    }
+    let rem = Number(amtNum.toFixed(2));
     const next = {};
     for (const inv of invoices) {
       if (rem <= 0) break;
-      const take = Math.min(rem, Number(inv.remaining || 0));
+      const invRemaining = Math.max(0, Number(inv.remaining || 0));
+      if (invRemaining <= 0) continue;
+      const take = Math.min(rem, invRemaining);
       next[inv.id] = take.toFixed(2);
-      rem -= take;
+      rem = Number((rem - take).toFixed(2));
     }
     setAllocMap(next);
   };
@@ -97,13 +147,15 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
     setCategoryBusy(true);
     setMsg(null);
     try {
-      const created = await api.post('/treasury/categories', { voucher_type: mode, name });
+      const created = await api.post('/treasury/categories', { voucher_type: normalizedMode, name });
       const item = created?.data || created;
       setCategories((prev) => [...prev, item]);
       if (item?.id) setCategoryId(String(item.id));
       setNewCategoryName('');
     } catch (err) {
-      setMsg({ type: 'error', text: err?.message || 'تعذر إضافة البند.' });
+      if (err?.status !== 401) {
+        setMsg({ type: 'error', text: err?.message || 'تعذر إضافة البند.' });
+      }
     } finally {
       setCategoryBusy(false);
     }
@@ -117,7 +169,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
       setCategories((prev) => prev.filter((c) => c.id !== catId));
       if (String(categoryId) === String(catId)) setCategoryId('');
     } catch (err) {
-      setMsg({ type: 'error', text: err?.message || 'تعذر حذف البند.' });
+      if (err?.status !== 401) {
+        setMsg({ type: 'error', text: err?.message || 'تعذر حذف البند.' });
+      }
     } finally {
       setCategoryBusy(false);
     }
@@ -126,43 +180,63 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
   const handleSubmit = async (e) => {
     e.preventDefault();
     setMsg(null);
+
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) {
       return setMsg({ type: 'error', text: 'يرجى إدخال مبلغ صحيح أكبر من صفر.' });
     }
+
     const selectedTreasury = treasuries.find((t) => String(t.id) === String(treasuryId));
     if (!selectedTreasury || selectedTreasury._fallback) {
       return setMsg({ type: 'error', text: 'يرجى التأكد من تهيئة جدول الخزائن في قاعدة البيانات.' });
     }
-    if (partyId && invoices.length > 0 && allocatedTotal <= 0) {
+
+    const allocations = Object.entries(allocMap)
+      .map(([invoiceId, val]) => ({
+        invoice_id: Number(invoiceId),
+        amount: Number(val),
+      }))
+      .filter((a) => Number.isInteger(a.invoice_id) && a.invoice_id > 0 && Number.isFinite(a.amount) && a.amount > 0);
+
+    const allocSum = Number(allocations.reduce((s, a) => s + a.amount, 0).toFixed(2));
+    if (partyId && invoices.length > 0 && allocSum <= 0) {
       return setMsg({ type: 'error', text: 'إجباري: حدد الفواتير المسددة على اليمين قبل الحفظ.' });
+    }
+    if (allocSum - amt > 0.01) {
+      return setMsg({ type: 'error', text: 'مجموع التوزيع على الفواتير يتجاوز مبلغ المستند.' });
     }
 
     setSaving(true);
     try {
-      const allocations = Object.entries(allocMap)
-        .map(([invoice_id, val]) => ({ invoice_id: Number(invoice_id), amount: Number(val || 0) }))
-        .filter((a) => a.amount > 0);
+      const parsedDt = voucherDatetime ? new Date(voucherDatetime) : new Date();
+      const isoDatetime = Number.isNaN(parsedDt.getTime())
+        ? new Date().toISOString()
+        : parsedDt.toISOString();
 
       await api.post('/treasury/vouchers', {
-        voucher_type: mode,
-        amount: amt,
+        voucher_type: normalizedMode,
+        amount: Number(amt.toFixed(2)),
         treasury_id: Number(treasuryId),
         party_type: partyId ? partyType : null,
         party_id: partyId ? Number(partyId) : null,
-        category_id: categoryId || null,
-        notes,
-        voucher_datetime: voucherDatetime,
+        category_id: categoryId ? Number(categoryId) : null,
+        notes: notes.trim(),
+        voucher_datetime: isoDatetime,
         allocations,
       });
 
       setAmount('');
       setNotes('');
       setAllocMap({});
-      setMsg({ type: 'success', text: isOut ? 'تم حفظ فاتورة الصرف بنجاح.' : 'تم حفظ فاتورة القبض بنجاح.' });
+      setMsg({
+        type: 'success',
+        text: isOut ? 'تم حفظ فاتورة الصرف بنجاح.' : 'تم حفظ فاتورة القبض بنجاح.',
+      });
       onSaved?.();
     } catch (err) {
-      setMsg({ type: 'error', text: err?.message || 'تعذر حفظ المستند.' });
+      if (err?.status !== 401) {
+        setMsg({ type: 'error', text: err?.message || 'تعذر حفظ المستند.' });
+      }
     } finally {
       setSaving(false);
     }
@@ -172,10 +246,19 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
     <div className="df-page">
       <h2 className="df-title">{isOut ? 'فاتورة صرف مبلغ' : 'فاتورة قبض / توريد مبلغ'}</h2>
       {msg && (
-        <div className={`df-alert df-alert-${msg.type === 'error' ? 'error' : 'info'}`}>{msg.text}</div>
+        <div className={`df-alert df-alert-${msg.type === 'error' ? 'error' : 'info'}`}>
+          {msg.text}
+        </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(290px, 390px) 1fr', gap: 16, alignItems: 'start' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+          gap: 16,
+          alignItems: 'start',
+        }}
+      >
         <section className="df-panel">
           <div className="df-panel-header">
             <h3 className="df-panel-title">
@@ -205,7 +288,7 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
                   {invoices.map((inv) => (
                     <tr key={inv.id}>
                       <td className="df-mono">{inv.invoice_number || `#${inv.id}`}</td>
-                      <td className="df-num">{formatMoney(inv.remaining, 'ج.م')}</td>
+                      <td className="df-num">{formatMoney(inv.remaining, activeCurrency)}</td>
                       <td>
                         <input
                           type="number"
@@ -214,7 +297,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
                           max={inv.remaining}
                           className="df-input df-num"
                           value={allocMap[inv.id] ?? ''}
-                          onChange={(e) => setAllocMap((p) => ({ ...p, [inv.id]: e.target.value }))}
+                          onChange={(e) =>
+                            setAllocMap((prev) => ({ ...prev, [inv.id]: e.target.value }))
+                          }
                         />
                       </td>
                     </tr>
@@ -224,7 +309,7 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
             )}
             {partyId && invoices.length > 0 && (
               <div className="df-hint" style={{ marginTop: 8 }}>
-                إجمالي الموزع: {formatMoney(allocatedTotal, 'ج.م')}
+                إجمالي الموزع: {formatMoney(allocatedTotal, activeCurrency)}
               </div>
             )}
           </div>
@@ -233,7 +318,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
         <form onSubmit={handleSubmit} className="df-panel">
           <div className="df-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
-              <label className="df-label">{isOut ? 'المبلغ المصروف' : 'المبلغ المقبوض / المورد'} *</label>
+              <label className="df-label">
+                {isOut ? 'المبلغ المصروف' : 'المبلغ المقبوض / المورد'} *
+              </label>
               <input
                 type="number"
                 step="0.01"
@@ -269,7 +356,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
                 >
                   <option value="">-- بدون حساب (عام على المحل) --</option>
                   {parties.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -284,7 +373,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
               >
                 <option value="">-- اختر البند --</option>
                 {categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
                 ))}
               </select>
 
@@ -320,7 +411,13 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
                         disabled={categoryBusy}
                         onClick={() => handleDeleteCategory(c.id)}
                         title="حذف البند"
-                        style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 0 }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#dc2626',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
                       >
                         <Trash2 size={12} />
                       </button>
@@ -352,7 +449,7 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
                 >
                   {treasuries.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({formatMoney(Number(t.balance || 0), 'ج.م')})
+                      {t.name} ({formatMoney(Number(t.balance || 0), activeCurrency)})
                     </option>
                   ))}
                 </select>

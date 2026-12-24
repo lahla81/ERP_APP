@@ -1,0 +1,145 @@
+.df-pr-search-bar {
+  display: flex;
+  gap: 8px;
+  background: var(--df-bg-subtle);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  padding: 10px;
+}
+
+.df-pr-meta-box {
+  background: var(--df-bg-subtle);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 14px;
+  font-size: 12px;
+}
+
+.df-pr-meta-label {
+  color: var(--df-text-muted);
+  font-size: 11px;
+  display: block;
+}
+
+.df-pr-meta-val {
+  color: var(--df-navy);
+  font-weight: 700;
+}
+
+.df-pr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.df-pr-table-wrap {
+  max-height: 290px;
+}
+
+.df-pr-row-done {
+  background: #f8fafc;
+  opacity: 0.6;
+}
+
+.df-pr-qty-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.df-pr-qty-btn {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--df-border-strong);
+  background: var(--df-bg-surface);
+  color: var(--df-text);
+  border-radius: var(--df-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.df-pr-qty-btn:hover:not(:disabled) {
+  background: var(--df-primary-soft);
+  border-color: var(--df-primary);
+  color: var(--df-primary);
+}
+
+.df-pr-qty-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.df-pr-qty-input {
+  width: 52px;
+  height: 24px;
+  text-align: center;
+  border: 1px solid var(--df-border-strong);
+  border-radius: var(--df-radius-sm);
+  font-weight: 800;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--df-text);
+  outline: none;
+  padding: 0 3px;
+}
+
+.df-pr-qty-input:focus {
+  border-color: var(--df-primary);
+}
+
+.df-pr-pay-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.df-pr-pay-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border-radius: var(--df-radius-md);
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: var(--df-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.df-pr-pay-btn:hover {
+  background: #f8fafc;
+}
+
+.df-pr-pay-btn.active {
+  background: var(--df-primary);
+  border-color: var(--df-primary);
+  color: #ffffff;
+}
+
+.df-pr-footer-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.df-pr-refund-amount {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--df-danger);
+}

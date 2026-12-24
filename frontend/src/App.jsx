@@ -40,6 +40,7 @@ import CompanySettingsPage from './pages/CompanySettingsPage';
 import CustomersPage from './pages/CustomersPage';
 import PaymentVoucherPage from './pages/PaymentVoucherPage';
 import ReceiptVoucherPage from './pages/ReceiptVoucherPage';
+import TreasuryPage from './pages/TreasuryPage';
 /* --------------------------------------------------------------------------
    1. تنسيقات خاصة بالقائمة الجانبية وشاشات الانتظار فقط
       (باقي الأزرار والجداول والبطاقات والتنبيهات تأتي من styles/daftra.css)
@@ -566,12 +567,15 @@ function App() {
     );
   }
 
-  // الصلاحيات
+ // الصلاحيات
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const canManageInventory = permissions.includes('inventory.manage');
   const canManageUsers = permissions.includes('users.manage');
   const canSellPos = permissions.includes('pos.sell');
-  const canManageFinance = canManageUsers || canManageInventory;
+  const canManageTreasury = permissions.includes('treasury.manage');
+  const canEditTreasuryDatetime =
+    canManageUsers || permissions.includes('treasury.edit_datetime');
+  const canManageFinance = canManageUsers || canManageInventory || canManageTreasury;
 
   // 1. الإعدادات (أول تاب في الشريط الجانبي — وبداخله بيانات الشركة)
   const settingsItems = [
@@ -923,6 +927,15 @@ function App() {
                 </div>
               </section>
             </div>
+          )}
+          {activeTab === 'cash-out' && canManageFinance && (
+            <PaymentVoucherPage canEditDatetime={canEditTreasuryDatetime} />
+          )}
+          {activeTab === 'cash-in' && canManageFinance && (
+            <ReceiptVoucherPage canEditDatetime={canEditTreasuryDatetime} />
+          )}
+          {activeTab === 'treasury' && canManageFinance && (
+            <TreasuryPage canEditDatetime={canEditTreasuryDatetime} onOpenTab={openTab} />
           )}
         </main>
       </div>

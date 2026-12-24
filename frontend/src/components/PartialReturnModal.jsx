@@ -22,10 +22,8 @@ import {
 } from '../utils/format';
 import { useCompany } from '../context/CompanyContext';
 import { AlertBanner, Modal } from './ui';
+import '../styles/partialReturn.css';
 
-/* --------------------------------------------------------------------------
-   1. الثوابت المشتركة لنافذة المرتجع الجزئي والكلي
-   -------------------------------------------------------------------------- */
 const ALLOWED_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
 
 const REFUND_METHODS = [
@@ -39,145 +37,19 @@ const getReturnedQty = (item) => Number(item.returned_quantity ?? item.returned_
 const getRemainingQty = (item) =>
   Math.max(0, Number((Number(item.quantity || 0) - getReturnedQty(item)).toFixed(3)));
 
-/* --------------------------------------------------------------------------
-   2. تنسيقات خاصة بالنافذة فقط (باقي الأزرار والجداول والشارات من daftra.css)
-   -------------------------------------------------------------------------- */
-const PARTIAL_RETURN_STYLES = `
-.df-pr-search-bar {
-  display: flex;
-  gap: 8px;
-  background: var(--df-bg-subtle);
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  padding: 10px;
-}
-.df-pr-meta-box {
-  background: var(--df-bg-subtle);
-  border: 1px solid var(--df-border);
-  border-radius: var(--df-radius-md);
-  padding: 10px 12px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px 14px;
-  font-size: 12px;
-}
-.df-pr-meta-label {
-  color: var(--df-text-muted);
-  font-size: 11px;
-  display: block;
-}
-.df-pr-meta-val {
-  color: var(--df-navy);
-  font-weight: 700;
-}
-.df-pr-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.df-pr-table-wrap {
-  max-height: 290px;
-}
-.df-pr-row-done {
-  background: #f8fafc;
-  opacity: 0.6;
-}
-.df-pr-qty-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
-.df-pr-qty-btn {
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--df-border-strong);
-  background: var(--df-bg-surface);
-  color: var(--df-text);
-  border-radius: var(--df-radius-sm);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-}
-.df-pr-qty-btn:hover:not(:disabled) {
-  background: var(--df-primary-soft);
-  border-color: var(--df-primary);
-  color: var(--df-primary);
-}
-.df-pr-qty-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.df-pr-qty-input {
-  width: 52px;
-  height: 24px;
-  text-align: center;
-  border: 1px solid var(--df-border-strong);
-  border-radius: var(--df-radius-sm);
-  font-weight: 800;
-  font-size: 12px;
-  font-family: inherit;
-  color: var(--df-text);
-  outline: none;
-  padding: 0 3px;
-}
-.df-pr-qty-input:focus {
-  border-color: var(--df-primary);
-}
-.df-pr-pay-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-}
-.df-pr-pay-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 7px 4px;
-  border-radius: var(--df-radius-md);
-  border: 1px solid var(--df-border);
-  background: var(--df-bg-surface);
-  color: var(--df-text-secondary);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.df-pr-pay-btn:hover { background: #f8fafc; }
-.df-pr-pay-btn.active {
-  background: var(--df-primary);
-  border-color: var(--df-primary);
-  color: #ffffff;
-}
-.df-pr-footer-row {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.df-pr-refund-amount {
-  font-size: 19px;
-  font-weight: 800;
-  color: var(--df-danger);
-}
-`;
-
-/* --------------------------------------------------------------------------
-   3. جدول اختيار سريع من أحدث الفواتير عند فتح النافذة دون رقم فاتورة
-   -------------------------------------------------------------------------- */
 function RecentInvoicesPicker({ shiftId, invoices, loading, currency, onRefresh, onSelect }) {
   return (
     <div>
       <div className="df-pr-toolbar" style={{ marginBottom: 8 }}>
-        <strong style={{ fontSize: 12.5, color: 'var(--df-navy)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <strong
+          style={{
+            fontSize: 12.5,
+            color: 'var(--df-navy)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
           <FileText size={15} color="var(--df-primary)" />
           {shiftId ? `فواتير الوردية الحالية #${shiftId}` : 'أحدث الفواتير المسجلة'}
         </strong>
@@ -256,9 +128,6 @@ function RecentInvoicesPicker({ shiftId, invoices, loading, currency, onRefresh,
   );
 }
 
-/* --------------------------------------------------------------------------
-   4. المكوّن الرئيسي: نافذة المرتجع الجزئي والكلي لفواتير المبيعات
-   -------------------------------------------------------------------------- */
 export default function PartialReturnModal({
   isOpen,
   onClose,
@@ -281,8 +150,8 @@ export default function PartialReturnModal({
 
   const searchInputRef = useRef(null);
   const { currency } = useCompany();
+  const activeCurrency = currency || 'ج.م';
 
-  // تحميل تفاصيل فاتورة محددة (برقم ID أو invoice_number)
   const loadInvoice = useCallback(async (ref) => {
     const cleaned = String(ref ?? '').trim();
     if (!cleaned) {
@@ -309,15 +178,14 @@ export default function PartialReturnModal({
     } catch (err) {
       setInvoice(null);
       setItems([]);
-      if (err.status !== 401) {
-        setError(err.message || 'لم يتم العثور على الفاتورة');
+      if (err?.status !== 401) {
+        setError(err?.message || 'لم يتم العثور على الفاتورة');
       }
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // تحميل قائمة أحدث الفواتير عند فتح النافذة دون فاتورة محددة
   const loadRecentInvoices = useCallback(async () => {
     setLoadingRecent(true);
     try {
@@ -326,7 +194,7 @@ export default function PartialReturnModal({
       });
       setRecentInvoices(Array.isArray(data) ? data : []);
     } catch {
-      // تجاهل فشل القائمة السريعة والاكتفاء بالبحث اليدوي برقم الفاتورة
+      // الاكتفاء بالبحث اليدوي برقم الفاتورة
     } finally {
       setLoadingRecent(false);
     }
@@ -352,7 +220,6 @@ export default function PartialReturnModal({
 
   if (!isOpen) return null;
 
-  // حساب نسبة الخصم المطبقة على الفاتورة الأصلية لمطابقة حساب السيرفر بدقة
   const invoiceSubtotal = Number(invoice?.subtotal || 0);
   const invoiceTotal = Number(invoice?.total_amount ?? invoice?.total ?? 0);
   const discountRatio = invoiceSubtotal > 0 ? invoiceTotal / invoiceSubtotal : 1;
@@ -360,7 +227,7 @@ export default function PartialReturnModal({
 
   const rawRefund = items.reduce((sum, it) => {
     const qty = Number(returnQtys[it.id]) || 0;
-    return sum + qty * Number(it.unit_price || 0);
+    return sum + qty * Number(it.unit_price ?? it.price ?? 0);
   }, 0);
 
   const totalRefund = Number((rawRefund * discountRatio).toFixed(2));
@@ -415,8 +282,8 @@ export default function PartialReturnModal({
       }
       onClose?.();
     } catch (err) {
-      if (err.status !== 401) {
-        setError(err.message || 'تعذر تنفيذ المرتجع');
+      if (err?.status !== 401) {
+        setError(err?.message || 'تعذر تنفيذ المرتجع');
       }
     } finally {
       setSubmitting(false);
@@ -433,7 +300,7 @@ export default function PartialReturnModal({
         <span style={{ fontSize: 11, color: 'var(--df-text-muted)', fontWeight: 700, display: 'block' }}>
           إجمالي المبلغ المسترد ({formatQty(totalSelectedUnits)} وحدة)
         </span>
-        <span className="df-pr-refund-amount">{formatMoney(totalRefund, currency)}</span>
+        <span className="df-pr-refund-amount">{formatMoney(totalRefund, activeCurrency)}</span>
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>
@@ -476,9 +343,6 @@ export default function PartialReturnModal({
       hideCloseButton={submitting}
       footer={modalFooter}
     >
-      <style>{PARTIAL_RETURN_STYLES}</style>
-
-      {/* شريط البحث برقم الفاتورة */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -532,7 +396,7 @@ export default function PartialReturnModal({
           shiftId={shiftId}
           invoices={recentInvoices}
           loading={loadingRecent}
-          currency={currency}
+          currency={activeCurrency}
           onRefresh={loadRecentInvoices}
           onSelect={loadInvoice}
         />
@@ -563,7 +427,7 @@ export default function PartialReturnModal({
             <div>
               <span className="df-pr-meta-label">صافي الفاتورة</span>
               <span className="df-pr-meta-val" style={{ color: 'var(--df-primary)' }}>
-                {formatMoney(invoiceTotal, currency)}
+                {formatMoney(invoiceTotal, activeCurrency)}
               </span>
             </div>
             <div>
@@ -583,7 +447,7 @@ export default function PartialReturnModal({
           {hasInvoiceDiscount && (
             <AlertBanner
               type="info"
-              text={`تحتوي الفاتورة على خصم (${formatMoney(invoice.discount, currency)})؛ تم احتساب صافي المبلغ المسترد تلقائياً بنسبة الخصم لتجنب رد مبلغ أكبر من المدفوع فعلياً.`}
+              text={`تحتوي الفاتورة على خصم (${formatMoney(invoice.discount, activeCurrency)})؛ تم احتساب صافي المبلغ المسترد تلقائياً بنسبة الخصم لتجنب رد مبلغ أكبر من المدفوع فعلياً.`}
               style={{ marginBottom: 0 }}
             />
           )}
@@ -636,7 +500,7 @@ export default function PartialReturnModal({
                         <strong>{it.product_name || it.name}</strong>
                       </td>
                       <td className="df-text-center df-num">
-                        {formatMoney(it.unit_price ?? it.price, currency)}
+                        {formatMoney(it.unit_price ?? it.price, activeCurrency)}
                       </td>
                       <td className="df-text-center df-num">{formatQty(it.quantity)}</td>
                       <td className="df-text-center df-num" style={{ color: 'var(--df-text-muted)' }}>

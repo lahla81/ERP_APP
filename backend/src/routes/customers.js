@@ -1,30 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
-const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { authenticate, authorize } = require('../middleware/auth');
+const { getUserId, isAdminUser, safeAudit } = require('../utils/authHelpers');
+const { sendCsv, parseCsvRows } = require('../utils/csv');
 
-const getUserId = (req) =>
-  req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
-
-const isAdminUser = (req) => {
-  const role = String(req.user?.role ?? req.user?.role_name ?? '').toLowerCase();
-  const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-  return (
-    role === 'admin' ||
-    role === 'super_admin' ||
-    req.user?.is_admin === true ||
-    permissions.includes('users.manage')
-  );
-};
-
-const safeAudit = async (userId, action, details) => {
-  if (typeof logAudit !== 'function' || !userId) return;
-  try {
-    await logAudit(userId, action, details);
-  } catch (err) {
-    console.error('AUDIT LOG ERROR:', err.message);
-  }
-};
+const ALLOWED_PAYMENT_METHODS = new Set(['cash', 'visa', 'instapay', 'wallet']);
 
 router.use(authenticate);
 router.use((req, res, next) => {
@@ -35,117 +16,124 @@ router.use((req, res, next) => {
   return next();
 });
 
+const buildCustomersQueryParams = (req) => ({
+  q: String(req.query.q ?? '').trim(),
+  creditorsOnly: req.query.creditors_only === 'true',
+  debtorsOnly: req.query.debtors_only === 'true',
+  inactiveOnly: req.query.inactive_only === 'true',
+});
+
+const fetchCustomersWithBalances = async (q) => {
+  const result = await pool.query(
+    `SELECT
+       c.*,
+       COALESCE(inv.total_remaining, 0) AS invoice_debt,
+       COALESCE(pay.total_paid, 0) AS manual_payments,
+       GREATEST(inv.last_invoice_at, pay.last_payment_at, c.created_at) AS last_activity_at,
+       inv.last_invoice_at,
+       inv.last_invoice_number,
+       COALESCE(inv.invoice_count, 0) AS invoice_count
+     FROM customers c
+     LEFT JOIN (
+       SELECT
+         customer_key,
+         customer_id,
+         c_name_key,
+         SUM(COALESCE(remaining_amount, 0)) AS total_remaining,
+         MAX(created_at) AS last_invoice_at,
+         COUNT(*) AS invoice_count,
+         (ARRAY_AGG(invoice_number ORDER BY created_at DESC))[1] AS last_invoice_number
+       FROM (
+         SELECT
+           CASE
+             WHEN customer_id IS NOT NULL THEN 'id:' || customer_id::text
+             ELSE 'name:' || LOWER(TRIM(customer_name))
+           END AS customer_key,
+           customer_id,
+           LOWER(TRIM(customer_name)) AS c_name_key,
+           remaining_amount,
+           invoice_number,
+           created_at
+         FROM sales_invoices
+         WHERE COALESCE(UPPER(status), '') <> 'CANCELLED'
+       ) s
+       GROUP BY customer_key, customer_id, c_name_key
+     ) inv
+       ON (inv.customer_id IS NOT NULL AND inv.customer_id = c.id)
+       OR (inv.customer_id IS NULL AND inv.c_name_key = LOWER(TRIM(c.name)))
+     LEFT JOIN (
+       SELECT
+         customer_id,
+         SUM(amount) AS total_paid,
+         MAX(created_at) AS last_payment_at
+       FROM customer_payments
+       GROUP BY customer_id
+     ) pay ON pay.customer_id = c.id
+     WHERE (
+       $1::text = ''
+       OR c.name ILIKE '%' || $1::text || '%'
+       OR CAST(c.id AS text) = $1::text
+       OR COALESCE(c.phone1, '') ILIKE '%' || $1::text || '%'
+       OR COALESCE(c.phone2, '') ILIKE '%' || $1::text || '%'
+     )
+     ORDER BY c.id ASC`,
+    [q]
+  );
+
+  const sixMonthsAgo = new Date();
+  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+
+  return result.rows.map((r) => {
+    const opening = Number(r.opening_balance || 0);
+    const invoiceDebt = Number(r.invoice_debt || 0);
+    const manualPaid = Number(r.manual_payments || 0);
+    const balance = Number((opening + invoiceDebt - manualPaid).toFixed(2));
+    const lastActivity = r.last_invoice_at || r.last_activity_at || r.created_at;
+    const isInactive = !lastActivity || new Date(lastActivity) < sixMonthsAgo;
+
+    return {
+      id: r.id,
+      name: r.name,
+      phone1: r.phone1 || '',
+      phone2: r.phone2 || '',
+      address: r.address || '',
+      category: r.category || 'عادي',
+      notes: r.notes || '',
+      opening_balance: opening,
+      balance,
+      invoice_count: Number(r.invoice_count || 0),
+      last_invoice_at: r.last_invoice_at || null,
+      last_invoice_number: r.last_invoice_number || null,
+      last_activity_at: lastActivity,
+      is_inactive: isInactive,
+      created_at: r.created_at,
+    };
+  });
+};
+
+const applyCustomerFilters = (rows, { creditorsOnly, debtorsOnly, inactiveOnly }) => {
+  let filtered = rows;
+  if (creditorsOnly && !debtorsOnly) {
+    filtered = filtered.filter((r) => r.balance < 0);
+  } else if (debtorsOnly && !creditorsOnly) {
+    filtered = filtered.filter((r) => r.balance > 0);
+  } else if (creditorsOnly && debtorsOnly) {
+    filtered = filtered.filter((r) => r.balance !== 0);
+  }
+  if (inactiveOnly) {
+    filtered = filtered.filter((r) => r.is_inactive);
+  }
+  return filtered;
+};
+
 /**
  * GET /api/customers
- * جلب جميع العملاء مع حساب الرصيد (مدين / دائن) وآخر فاتورة بيع (بالـ customer_id أولاً ثم بالاسم للفواتير القديمة)
- * query: q, creditors_only, debtors_only, inactive_only
  */
 router.get('/', async (req, res) => {
-  const q = String(req.query.q ?? '').trim();
-  const creditorsOnly = req.query.creditors_only === 'true';
-  const debtorsOnly = req.query.debtors_only === 'true';
-  const inactiveOnly = req.query.inactive_only === 'true';
-
+  const filters = buildCustomersQueryParams(req);
   try {
-    const result = await pool.query(
-      `SELECT
-         c.*,
-         COALESCE(inv.total_remaining, 0) AS invoice_debt,
-         COALESCE(pay.total_paid, 0) AS manual_payments,
-         (COALESCE(inv.total_remaining, 0) - COALESCE(pay.total_paid, 0)) AS net_balance,
-         GREATEST(inv.last_invoice_at, pay.last_payment_at, c.created_at) AS last_activity_at,
-         inv.last_invoice_at,
-         inv.last_invoice_number,
-         COALESCE(inv.invoice_count, 0) AS invoice_count
-       FROM customers c
-       LEFT JOIN (
-         SELECT
-           customer_key,
-           customer_id,
-           c_name_key,
-           SUM(COALESCE(remaining_amount, 0)) AS total_remaining,
-           MAX(created_at) AS last_invoice_at,
-           COUNT(*) AS invoice_count,
-           (ARRAY_AGG(invoice_number ORDER BY created_at DESC))[1] AS last_invoice_number
-         FROM (
-           SELECT
-             CASE
-               WHEN customer_id IS NOT NULL THEN 'id:' || customer_id::text
-               ELSE 'name:' || LOWER(TRIM(customer_name))
-             END AS customer_key,
-             customer_id,
-             LOWER(TRIM(customer_name)) AS c_name_key,
-             remaining_amount,
-             invoice_number,
-             created_at
-           FROM sales_invoices
-         ) s
-         GROUP BY customer_key, customer_id, c_name_key
-       ) inv
-         ON (inv.customer_id IS NOT NULL AND inv.customer_id = c.id)
-         OR (inv.customer_id IS NULL AND inv.c_name_key = LOWER(TRIM(c.name)))
-       LEFT JOIN (
-         SELECT
-           customer_id,
-           SUM(amount) AS total_paid,
-           MAX(created_at) AS last_payment_at
-         FROM customer_payments
-         GROUP BY customer_id
-       ) pay ON pay.customer_id = c.id
-       WHERE (
-         $1::text = ''
-         OR c.name ILIKE '%' || $1::text || '%'
-         OR CAST(c.id AS text) = $1::text
-         OR COALESCE(c.phone1, '') ILIKE '%' || $1::text || '%'
-         OR COALESCE(c.phone2, '') ILIKE '%' || $1::text || '%'
-       )
-       ORDER BY c.id ASC`,
-      [q]
-    );
-
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-
-    let rows = result.rows.map((r) => {
-      const opening = Number(r.opening_balance || 0); // موجب = مدين (عليه)، سالب = دائن (له)
-      const invoiceDebt = Number(r.invoice_debt || 0);
-      const manualPaid = Number(r.manual_payments || 0);
-      const balance = Number((opening + invoiceDebt - manualPaid).toFixed(2));
-      const lastActivity = r.last_invoice_at || r.last_activity_at || r.created_at;
-      const isInactive = !lastActivity || new Date(lastActivity) < sixMonthsAgo;
-
-      return {
-        id: r.id,
-        name: r.name,
-        phone1: r.phone1 || '',
-        phone2: r.phone2 || '',
-        address: r.address || '',
-        category: r.category || 'عادي',
-        notes: r.notes || '',
-        opening_balance: opening,
-        balance, // > 0 مدين (عليه) | < 0 دائن (له)
-        invoice_count: Number(r.invoice_count || 0),
-        last_invoice_at: r.last_invoice_at || null,
-        last_invoice_number: r.last_invoice_number || null,
-        last_activity_at: lastActivity,
-        is_inactive: isInactive,
-        created_at: r.created_at,
-      };
-    });
-
-    if (creditorsOnly && !debtorsOnly) {
-      rows = rows.filter((r) => r.balance < 0);
-    } else if (debtorsOnly && !creditorsOnly) {
-      rows = rows.filter((r) => r.balance > 0);
-    } else if (creditorsOnly && debtorsOnly) {
-      rows = rows.filter((r) => r.balance !== 0);
-    }
-
-    if (inactiveOnly) {
-      rows = rows.filter((r) => r.is_inactive);
-    }
-
-    res.json(rows);
+    const rows = await fetchCustomersWithBalances(filters.q);
+    res.json(applyCustomerFilters(rows, filters));
   } catch (err) {
     console.error('LIST CUSTOMERS ERROR:', err);
     res.status(500).json({ message: 'خطأ في السيرفر أثناء جلب العملاء', error: err.message });
@@ -154,7 +142,6 @@ router.get('/', async (req, res) => {
 
 /**
  * POST /api/customers
- * إضافة عميل جديد
  */
 router.post('/', async (req, res) => {
   const userId = getUserId(req);
@@ -203,7 +190,6 @@ router.post('/', async (req, res) => {
 
 /**
  * PUT /api/customers/:id
- * تعديل بيانات عميل
  */
 router.put('/:id', async (req, res) => {
   const userId = getUserId(req);
@@ -261,7 +247,6 @@ router.put('/:id', async (req, res) => {
 
 /**
  * DELETE /api/customers/:id
- * حذف عميل
  */
 router.delete('/:id', async (req, res) => {
   const userId = getUserId(req);
@@ -278,6 +263,18 @@ router.delete('/:id', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'العميل غير موجود' });
     }
+
+    const invoicesCountRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM sales_invoices WHERE customer_id = $1`,
+      [id]
+    );
+    if (Number(invoicesCountRes.rows[0]?.cnt || 0) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        message: 'لا يمكن حذف العميل لارتباطه بفواتير مبيعات؛ يمكنك تعديل بياناته أو إبقاء سجله',
+      });
+    }
+
     const cust = existing.rows[0];
     await client.query(`DELETE FROM customer_payments WHERE customer_id = $1`, [id]);
     await client.query(`DELETE FROM customers WHERE id = $1`, [id]);
@@ -296,7 +293,6 @@ router.delete('/:id', async (req, res) => {
 
 /**
  * POST /api/customers/:id/payments
- * تسجيل دفعة تحصيل / سداد من عميل
  */
 router.post('/:id/payments', async (req, res) => {
   const userId = getUserId(req);
@@ -304,153 +300,58 @@ router.post('/:id/payments', async (req, res) => {
   const { amount, payment_method = 'cash', notes = '' } = req.body || {};
 
   const numAmount = Number(amount);
+  const normalizedMethod = String(payment_method || 'cash').toLowerCase();
+
   if (!Number.isInteger(customerId) || customerId <= 0) {
     return res.status(400).json({ message: 'رقم العميل غير صالح' });
   }
   if (!Number.isFinite(numAmount) || numAmount <= 0) {
     return res.status(400).json({ message: 'المبلغ المسدد يجب أن يكون أكبر من صفر' });
   }
+  if (!ALLOWED_PAYMENT_METHODS.has(normalizedMethod)) {
+    return res.status(400).json({ message: 'طريقة الدفع غير صالحة' });
+  }
 
+  const client = await pool.connect();
   try {
-    const custRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [customerId]);
+    await client.query('BEGIN');
+    const custRes = await client.query(`SELECT id, name FROM customers WHERE id = $1`, [customerId]);
     if (custRes.rows.length === 0) {
+      await client.query('ROLLBACK');
       return res.status(404).json({ message: 'العميل غير موجود' });
     }
 
-    const insertRes = await pool.query(
+    const insertRes = await client.query(
       `INSERT INTO customer_payments (customer_id, amount, payment_method, notes, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, NOW())
        RETURNING *`,
-      [customerId, Number(numAmount.toFixed(2)), String(payment_method || 'cash'), String(notes || '').trim(), userId]
+      [customerId, Number(numAmount.toFixed(2)), normalizedMethod, String(notes || '').trim(), userId]
     );
+    await client.query('COMMIT');
 
     await safeAudit(
       userId,
       'CUSTOMER_PAYMENT',
-      `تحصيل ${numAmount.toFixed(2)} من العميل "${custRes.rows[0].name}" (${payment_method})`
+      `تحصيل ${numAmount.toFixed(2)} من العميل "${custRes.rows[0].name}" (${normalizedMethod})`
     );
     res.status(201).json({ message: 'تم تسجيل الدفعة بنجاح', payment: insertRes.rows[0] });
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error('CUSTOMER PAYMENT ERROR:', err);
     res.status(500).json({ message: 'تعذر تسجيل الدفعة', error: err.message });
+  } finally {
+    client.release();
   }
 });
 
-const csvEscape = (val) => {
-  const s = String(val ?? '');
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return `"${safe.replace(/"/g, '""')}"`;
-};
-
-const parseCsvRows = (text) => {
-  const rows = [];
-  let row = [];
-  let field = '';
-  let inQuotes = false;
-  const clean = String(text || '').replace(/^\uFEFF/, '');
-
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    const next = clean[i + 1];
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(field.trim());
-      field = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && next === '\n') i++;
-      row.push(field.trim());
-      if (row.some((c) => c !== '')) rows.push(row);
-      row = [];
-      field = '';
-    } else {
-      field += ch;
-    }
-  }
-  row.push(field.trim());
-  if (row.some((c) => c !== '')) rows.push(row);
-  return rows;
-};
-
 /**
  * GET /api/customers/export
- * تصدير العملاء إلى CSV (UTF-8 BOM) بنفس فلاتر القائمة الحالية
  */
 router.get('/export', async (req, res) => {
-  const q = String(req.query.q ?? '').trim();
-  const creditorsOnly = req.query.creditors_only === 'true';
-  const debtorsOnly = req.query.debtors_only === 'true';
-  const inactiveOnly = req.query.inactive_only === 'true';
-
+  const filters = buildCustomersQueryParams(req);
   try {
-    const result = await pool.query(
-      `SELECT
-         c.*,
-         COALESCE(inv.total_remaining, 0) AS invoice_debt,
-         COALESCE(pay.total_paid, 0) AS manual_payments,
-         inv.last_invoice_at,
-         inv.last_invoice_number
-       FROM customers c
-       LEFT JOIN (
-         SELECT
-           customer_id,
-           c_name_key,
-           SUM(COALESCE(remaining_amount, 0)) AS total_remaining,
-           MAX(created_at) AS last_invoice_at,
-           (ARRAY_AGG(invoice_number ORDER BY created_at DESC))[1] AS last_invoice_number
-         FROM (
-           SELECT
-             customer_id,
-             LOWER(TRIM(customer_name)) AS c_name_key,
-             remaining_amount,
-             invoice_number,
-             created_at
-           FROM sales_invoices
-         ) s
-         GROUP BY customer_id, c_name_key
-       ) inv
-         ON (inv.customer_id IS NOT NULL AND inv.customer_id = c.id)
-         OR (inv.customer_id IS NULL AND inv.c_name_key = LOWER(TRIM(c.name)))
-       LEFT JOIN (
-         SELECT customer_id, SUM(amount) AS total_paid
-         FROM customer_payments
-         GROUP BY customer_id
-       ) pay ON pay.customer_id = c.id
-       WHERE (
-         $1::text = ''
-         OR c.name ILIKE '%' || $1::text || '%'
-         OR CAST(c.id AS text) = $1::text
-         OR COALESCE(c.phone1, '') ILIKE '%' || $1::text || '%'
-         OR COALESCE(c.phone2, '') ILIKE '%' || $1::text || '%'
-       )
-       ORDER BY c.id ASC`,
-      [q]
-    );
-
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-
-    let rows = result.rows.map((r) => {
-      const opening = Number(r.opening_balance || 0);
-      const balance = Number((opening + Number(r.invoice_debt || 0) - Number(r.manual_payments || 0)).toFixed(2));
-      const lastAct = r.last_invoice_at || r.created_at;
-      const isInactive = !lastAct || new Date(lastAct) < sixMonthsAgo;
-      return { ...r, opening, balance, isInactive };
-    });
-
-    if (creditorsOnly && !debtorsOnly) rows = rows.filter((r) => r.balance < 0);
-    else if (debtorsOnly && !creditorsOnly) rows = rows.filter((r) => r.balance > 0);
-    else if (creditorsOnly && debtorsOnly) rows = rows.filter((r) => r.balance !== 0);
-    if (inactiveOnly) rows = rows.filter((r) => r.isInactive);
+    const allRows = await fetchCustomersWithBalances(filters.q);
+    const rows = applyCustomerFilters(allRows, filters);
 
     const headers = [
       'id',
@@ -466,30 +367,21 @@ router.get('/export', async (req, res) => {
       'last_invoice_at',
     ];
 
-    const lines = [
-      headers.map(csvEscape).join(','),
-      ...rows.map((r) =>
-        [
-          r.id,
-          r.name,
-          r.phone1 || '',
-          r.phone2 || '',
-          r.address || '',
-          r.category || 'عادي',
-          r.opening,
-          r.notes || '',
-          r.balance,
-          r.last_invoice_number || '',
-          r.last_invoice_at ? new Date(r.last_invoice_at).toISOString() : '',
-        ]
-          .map(csvEscape)
-          .join(',')
-      ),
-    ];
+    const csvRows = rows.map((r) => [
+      r.id,
+      r.name,
+      r.phone1,
+      r.phone2,
+      r.address,
+      r.category,
+      r.opening_balance,
+      r.notes,
+      r.balance,
+      r.last_invoice_number || '',
+      r.last_invoice_at ? new Date(r.last_invoice_at).toISOString() : '',
+    ]);
 
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="customers.csv"');
-    res.send('\uFEFF' + lines.join('\r\n'));
+    sendCsv(res, 'customers.csv', headers, csvRows);
   } catch (err) {
     console.error('EXPORT CUSTOMERS ERROR:', err);
     res.status(500).json({ message: 'تعذر تصدير العملاء', error: err.message });
@@ -498,8 +390,6 @@ router.get('/export', async (req, res) => {
 
 /**
  * POST /api/customers/import
- * معاينة أو استيراد العملاء (تحديث عند التطابق بالـ id أو الاسم+الهاتف، واعتماد opening_balance فقط)
- * body: { csv_text, rows, dry_run }
  */
 router.post('/import', async (req, res) => {
   const userId = getUserId(req);
@@ -639,7 +529,6 @@ router.post('/import', async (req, res) => {
 
 /**
  * GET /api/customers/:id/statement
- * كشف حساب تفصيلي بالأصناف للعميل (فواتير المبيعات + بنود كل فاتورة + السدادات + سندات الخزينة)
  */
 router.get('/:id/statement', async (req, res) => {
   const customerId = Number(req.params.id);
@@ -663,7 +552,7 @@ router.get('/:id/statement', async (req, res) => {
     );
 
     const invoiceIds = invoicesRes.rows.map((i) => i.id);
-    let itemsByInvoice = {};
+    const itemsByInvoice = {};
     if (invoiceIds.length > 0) {
       const itemsRes = await pool.query(
         `SELECT * FROM sales_items

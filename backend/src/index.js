@@ -21,6 +21,12 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
+app.set('etag', false);
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  next();
+});
+
 // تقديم صور المنتجات الثابتة مع منع تنفيذ أي محتوى غير متوقع
 app.use(
   '/uploads',
