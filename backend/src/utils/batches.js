@@ -1,9 +1,8 @@
+const { HttpError } = require('./http');
+
 const round3 = (v) => Number(Number(v || 0).toFixed(3));
 const round2 = (v) => Number(Number(v || 0).toFixed(2));
 
-/**
- * تنسيق التاريخ كـ YYYY-MM-DD بتوقيت السيرفر المحلي (لتجنب إزاحة UTC مع كائنات Date من pg)
- */
 const formatDateOnly = (val) => {
   if (!val) return '';
   if (val instanceof Date) {
@@ -15,37 +14,23 @@ const formatDateOnly = (val) => {
   return String(val).slice(0, 10);
 };
 
-/**
- * التحقق من صحة تاريخ الصلاحية بصيغة YYYY-MM-DD (يسمح بالفارغ للأصناف بدون صلاحية)
- */
 const parseExpiryDate = (raw) => {
   const s = String(raw ?? '').trim();
   if (!s) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (!match) {
-    const err = new Error(`تاريخ الصلاحية "${s}" غير صالح (الصيغة المطلوبة: YYYY-MM-DD)`);
-    err.status = 400;
-    throw err;
+    throw new HttpError(400, `تاريخ الصلاحية "${s}" غير صالح (الصيغة المطلوبة: YYYY-MM-DD)`);
   }
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   const dt = new Date(year, month - 1, day);
-  if (
-    dt.getFullYear() !== year ||
-    dt.getMonth() !== month - 1 ||
-    dt.getDate() !== day
-  ) {
-    const err = new Error(`تاريخ الصلاحية "${s}" غير موجود في التقويم`);
-    err.status = 400;
-    throw err;
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+    throw new HttpError(400, `تاريخ الصلاحية "${s}" غير موجود في التقويم`);
   }
   return s;
 };
 
-/**
- * مزامنة إجمالي الرصيد وأقرب تاريخ صلاحية في جدول products بناءً على التشغيلات النشطة
- */
 const syncProductFromBatches = async (client, productId) => {
   await client.query(
     `UPDATE products
@@ -64,9 +49,6 @@ const syncProductFromBatches = async (client, productId) => {
   );
 };
 
-/**
- * إضافة تشغيلة جديدة عند اعتماد فاتورة شراء
- */
 const addPurchaseBatch = async (
   client,
   {
@@ -82,20 +64,14 @@ const addPurchaseBatch = async (
 ) => {
   const qty = round3(quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
-    const err = new Error('الكمية المضافة للتشغيلة يجب أن تكون أكبر من صفر');
-    err.status = 400;
-    throw err;
+    throw new HttpError(400, 'الكمية المضافة للتشغيلة يجب أن تكون أكبر من صفر');
   }
-
   const cost = round2(unitCost);
   if (!Number.isFinite(cost) || cost < 0) {
-    const err = new Error('سعر تكلفة التشغيلة غير صالح');
-    err.status = 400;
-    throw err;
+    throw new HttpError(400, 'سعر تكلفة التشغيلة غير صالح');
   }
 
   const validExpiry = parseExpiryDate(expiryDate);
-
   const res = await client.query(
     `INSERT INTO product_batches (
        product_id, purchase_invoice_id, supplier_id, batch_code,
@@ -119,16 +95,10 @@ const addPurchaseBatch = async (
   return res.rows[0];
 };
 
-/**
- * الخصم التلقائي من التشغيلة الأقرب انتهاءً للصلاحية ثم الأقدم شراءً (FEFO -> FIFO)
- * يمكن تمرير preferredBatchId في حالة مرتجع شراء من تشغيلة محددة بعينها
- */
 const deductFromOldestBatches = async (client, productId, neededQty, preferredBatchId = null) => {
   const qtyToDeduct = round3(neededQty);
   if (!Number.isFinite(qtyToDeduct) || qtyToDeduct <= 0) {
-    const err = new Error('الكمية المطلوب خصمها غير صالحة');
-    err.status = 400;
-    throw err;
+    throw new HttpError(400, 'الكمية المطلوب خصمها غير صالحة');
   }
 
   const batchesRes = preferredBatchId
@@ -153,13 +123,12 @@ const deductFromOldestBatches = async (client, productId, neededQty, preferredBa
   );
 
   if (totalAvailable < qtyToDeduct) {
-    const err = new Error(
+    throw new HttpError(
+      400,
       preferredBatchId
         ? `الكمية المتاحة في التشغيلة المحددة (${totalAvailable}) أقل من المطلوب (${qtyToDeduct})`
         : `رصيد التشغيلات المتاح (${totalAvailable}) أقل من الكمية المطلوبة (${qtyToDeduct})`
     );
-    err.status = 400;
-    throw err;
   }
 
   let remainingToTake = qtyToDeduct;
@@ -173,9 +142,7 @@ const deductFromOldestBatches = async (client, productId, neededQty, preferredBa
     if (takeQty <= 0) continue;
 
     await client.query(
-      `UPDATE product_batches
-       SET remaining_qty = GREATEST(0, remaining_qty - $1)
-       WHERE id = $2`,
+      'UPDATE product_batches SET remaining_qty = GREATEST(0, remaining_qty - $1) WHERE id = $2',
       [takeQty, batch.id]
     );
 
@@ -191,16 +158,12 @@ const deductFromOldestBatches = async (client, productId, neededQty, preferredBa
   }
 
   await syncProductFromBatches(client, productId);
-
   return {
     allocations,
     weighted_unit_cost: qtyToDeduct > 0 ? round2(totalCost / qtyToDeduct) : 0,
   };
 };
 
-/**
- * إعادة كمية مرتجع البيع إلى نفس التشغيلات التي خُصمت منها الفاتورة
- */
 const restoreBatchesForSaleReturn = async (client, saleItem, returnQty) => {
   let remainingToRestore = round3(returnQty);
 
@@ -222,23 +185,16 @@ const restoreBatchesForSaleReturn = async (client, saleItem, returnQty) => {
     if (restoreQty <= 0) continue;
 
     await client.query(
-      `UPDATE product_batches
-       SET remaining_qty = remaining_qty + $1
-       WHERE id = $2`,
+      'UPDATE product_batches SET remaining_qty = remaining_qty + $1 WHERE id = $2',
       [restoreQty, row.batch_id]
     );
-
     await client.query(
-      `UPDATE sales_item_batches
-       SET returned_quantity = COALESCE(returned_quantity, 0) + $1
-       WHERE id = $2`,
+      'UPDATE sales_item_batches SET returned_quantity = COALESCE(returned_quantity, 0) + $1 WHERE id = $2',
       [restoreQty, row.id]
     );
-
     remainingToRestore = round3(remainingToRestore - restoreQty);
   }
 
-  // الفواتير القديمة المسجلة قبل تفعيل نظام التشغيلات
   if (remainingToRestore > 0) {
     await client.query(
       `INSERT INTO product_batches (

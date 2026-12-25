@@ -4,7 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const pool = require('../config/db');
-const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { authenticate, authorizeAny, logAudit } = require('../middleware/auth');
+const { createSafeAudit, getUserId, hasPermission } = require('../utils/routeHelpers');
 const {
   formatDateOnly,
   parseExpiryDate,
@@ -41,16 +42,9 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-const uid = (req) => req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
-const audit = async (id, act, det) => {
-  if (typeof logAudit === 'function' && id) {
-    try { await logAudit(id, act, det); } catch {}
-  }
-};
-const isMgr = (req) =>
-  ['admin', 'super_admin'].includes(String(req.user?.role ?? '').toLowerCase()) ||
-  req.user?.is_admin === true ||
-  req.user?.permissions?.includes('inventory.manage');
+const uid = getUserId;
+const audit = createSafeAudit(logAudit, 'INVENTORY_AUDIT');
+const isMgr = (req) => hasPermission(req, 'inventory.manage');
 
 const catIds = (raw) =>
   Array.isArray(raw) ? [...new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
@@ -105,7 +99,7 @@ const queryProducts = async ({
   return rows;
 };
 
-router.post('/upload', authenticate, authorize('inventory.manage'), upload.single('image'), (req, res) =>
+router.post('/upload', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), upload.single('image'), (req, res) =>
   req.file
     ? res.json({ image_url: `/uploads/products/${req.file.filename}` })
     : res.status(400).json({ message: 'لم يتم اختيار صورة' })
@@ -122,7 +116,7 @@ for (const [pathName, table, label] of [
       res.status(500).json({ message: e.message });
     }
   });
-  router.post(`/${pathName}`, authenticate, authorize('inventory.manage'), async (req, res) => {
+  router.post(`/${pathName}`, authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
     const name = req.body?.name?.trim();
     if (!name) return res.status(400).json({ message: `اسم ${label} مطلوب` });
     try {
@@ -133,7 +127,7 @@ for (const [pathName, table, label] of [
   });
 }
 
-router.get('/products/export', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/products/export', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const rows = await queryProducts(req.query);
     sendCsv(
@@ -153,7 +147,7 @@ router.get('/products/export', authenticate, authorize('inventory.manage'), asyn
   }
 });
 
-router.post('/products/import', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.post('/products/import', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const userId = uid(req);
   const dryRun = req.body?.dry_run === true;
   let rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
@@ -315,7 +309,7 @@ router.get('/products', authenticate, async (req, res) => {
   }
 });
 
-router.post('/products', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.post('/products', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const b = req.body || {}, sale = +b.sale_price;
   if (!b.name?.trim() || !Number.isFinite(sale) || sale <= 0) {
     return res.status(400).json({ message: 'الاسم وسعر البيع مطلوبان' });
@@ -354,7 +348,7 @@ router.post('/products', authenticate, authorize('inventory.manage'), async (req
   }
 });
 
-router.put('/products/:id', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.put('/products/:id', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const pid = +req.params.id, b = req.body || {}, sale = +b.sale_price;
   if (!Number.isInteger(pid) || pid <= 0 || !b.name?.trim() || !Number.isFinite(sale) || sale <= 0) {
     return res.status(400).json({ message: 'بيانات غير صالحة' });
@@ -401,7 +395,7 @@ router.put('/products/:id', authenticate, authorize('inventory.manage'), async (
   }
 });
 
-router.patch('/products/:id/toggle-active', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.patch('/products/:id/toggle-active', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const { rows } = await pool.query('UPDATE products SET is_active=NOT is_active WHERE id=$1 RETURNING id,name,is_active', [+req.params.id]);
     if (!rows.length) return res.status(404).json({ message: 'غير موجود' });
@@ -412,7 +406,7 @@ router.patch('/products/:id/toggle-active', authenticate, authorize('inventory.m
   }
 });
 
-router.post('/products/:id/adjust-stock', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.post('/products/:id/adjust-stock', authenticate, authorizeAny(['inventory.manage', 'inventory.adjust']), async (req, res) => {
   const pid = +req.params.id;
   const { mode, quantity, reason, expiry_date, batch_id, batch_code, unit_cost } = req.body || {};
   const qty = +quantity;
@@ -466,7 +460,7 @@ router.post('/products/:id/adjust-stock', authenticate, authorize('inventory.man
   }
 });
 
-router.get('/products/:id/batches', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/products/:id/batches', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT pb.*, s.name AS supplier_name, pi.invoice_number AS purchase_invoice_number FROM product_batches pb LEFT JOIN suppliers s ON pb.supplier_id=s.id LEFT JOIN purchase_invoices pi ON pb.purchase_invoice_id=pi.id WHERE pb.product_id=$1 ORDER BY (pb.remaining_qty>0) DESC, pb.expiry_date ASC NULLS LAST, pb.id ASC',
@@ -486,7 +480,7 @@ router.get('/products/:id/batches', authenticate, authorize('inventory.manage'),
   }
 });
 
-router.patch('/products/:id/batches/:batchId', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.patch('/products/:id/batches/:batchId', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const pid = +req.params.id, bid = +req.params.batchId, b = req.body || {}, client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -513,7 +507,7 @@ router.patch('/products/:id/batches/:batchId', authenticate, authorize('inventor
   }
 });
 
-router.get('/products/:id/movements/export', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/products/:id/movements/export', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT sm.*, u.full_name AS user_name FROM stock_movements sm LEFT JOIN users u ON sm.user_id=u.id WHERE sm.product_id=$1 ORDER BY sm.created_at DESC, sm.id DESC',
@@ -530,7 +524,7 @@ router.get('/products/:id/movements/export', authenticate, authorize('inventory.
   }
 });
 
-router.get('/products/:id/movements', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/products/:id/movements', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT sm.*, u.full_name AS user_name FROM stock_movements sm LEFT JOIN users u ON sm.user_id=u.id WHERE sm.product_id=$1 ORDER BY sm.created_at DESC, sm.id DESC LIMIT 100',

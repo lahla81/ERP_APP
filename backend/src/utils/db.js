@@ -1,17 +1,3 @@
-/**
- * أداة تشغيل عمليات قاعدة البيانات داخل Transaction آمنة
- * المسار: backend/src/utils/db.js
- *
- * تغني عن تكرار: pool.connect / BEGIN / COMMIT / ROLLBACK / client.release
- * في كل مسار يعدّل أكثر من جدول.
- *
- * مثال استخدام:
- *   const invoice = await withTransaction(async (client) => {
- *     const res = await client.query('INSERT INTO ... RETURNING *', [...]);
- *     return res.rows[0];
- *   });
- */
-
 const pool = require('../config/db');
 
 const withTransaction = async (callback, customPool = pool) => {
@@ -29,6 +15,4 @@ const withTransaction = async (callback, customPool = pool) => {
   }
 };
 
-module.exports = {
-  withTransaction,
-};
+module.exports = { withTransaction };

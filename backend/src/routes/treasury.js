@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const express = require('express');
 const pool = require('../config/db');
-const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { authenticate, authorizeAny, logAudit } = require('../middleware/auth');
+const { createSafeAudit, getUserId, hasPermission, parsePositiveInt, roundMoney } = require('../utils/routeHelpers');
 
 const router = express.Router();
 
@@ -14,35 +15,12 @@ const TREASURY_TO_PAYMENT_KEY = {
   'محفظة': 'wallet',
 };
 
-const getUserId = (req) => req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
-
-const hasPermission = (req, permission) => {
-  const role = String(req.user?.role ?? req.user?.role_name ?? '').toLowerCase();
-  const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-  return (
-    role === 'admin' ||
-    role === 'super_admin' ||
-    req.user?.is_admin === true ||
-    perms.includes(permission)
-  );
-};
-
-const canManageTreasury = (req) =>
-  hasPermission(req, 'treasury.manage') || hasPermission(req, 'users.manage');
-
+const canManageTreasury = (req) => hasPermission(req, 'treasury.manage');
 const canEditDatetime = (req) => hasPermission(req, 'treasury.edit_datetime');
-
-const parsePositiveInt = (value) => {
-  const num = Number(value);
-  return Number.isInteger(num) && num > 0 ? num : null;
-};
-
 const parsePositiveAmount = (value) => {
   const num = Number(value);
-  return Number.isFinite(num) && num > 0 ? Number(num.toFixed(2)) : null;
+  return Number.isFinite(num) && num > 0 ? roundMoney(num) : null;
 };
-
-const roundMoney = (value) => Number(Number(value || 0).toFixed(2));
 
 const resolveVoucherDate = (rawDate, req, fallbackDate = new Date()) => {
   if (!rawDate) return { date: fallbackDate };
@@ -60,15 +38,7 @@ const resolveVoucherDate = (rawDate, req, fallbackDate = new Date()) => {
   return { date: parsed };
 };
 
-const safeLogAudit = async (req, action, details) => {
-  const userId = getUserId(req);
-  if (typeof logAudit !== 'function' || !userId) return;
-  try {
-    await logAudit(userId, action, details);
-  } catch (err) {
-    console.warn('AUDIT_LOG_SKIPPED:', err.message);
-  }
-};
+const safeLogAudit = createSafeAudit(logAudit, 'TREASURY_AUDIT');
 
 const fetchOpenInvoices = async (clientOrPool, partyType, partyId, lockForUpdate = false) => {
   const lockClause = lockForUpdate ? 'FOR UPDATE' : '';
@@ -145,19 +115,82 @@ const revertVoucherAllocations = async (client, voucher) => {
   }
 };
 
-router.get('/accounts', authenticate, async (_, res) => {
+router.get('/accounts', authenticate, async (req, res) => {
+  const includeInactive = String(req.query.include_inactive || '').toLowerCase() === 'true';
   try {
+    const whereClause = includeInactive && canManageTreasury(req) ? '' : 'WHERE is_active = TRUE';
     const { rows } = await pool.query(
-      `SELECT id, name, balance
+      `SELECT id, name, balance, is_active, COALESCE(is_system_default, FALSE) AS is_system_default
        FROM treasuries
-       WHERE is_active = TRUE AND name = ANY($1)
-       ORDER BY array_position($1, name), id ASC`,
-      [PAYMENT_METHODS]
+       ${whereClause}
+       ORDER BY COALESCE(is_system_default, FALSE) DESC, id ASC`
     );
     res.json(rows);
   } catch (e) {
     console.error('TREASURY_ACCOUNTS_ERROR:', e);
     res.status(500).json({ message: 'تعذر تحميل حسابات الخزينة' });
+  }
+});
+
+router.post('/accounts', authenticate, async (req, res) => {
+  if (!canManageTreasury(req)) {
+    return res.status(403).json({ message: 'إضافة الخزائن متاحة للأدمن فقط' });
+  }
+  const name = String(req.body?.name || '').trim();
+  const openingBal = req.body?.opening_balance === '' || req.body?.opening_balance === undefined
+    ? 0
+    : Number(req.body.opening_balance);
+  if (!name) {
+    return res.status(400).json({ message: 'اسم الخزينة مطلوب' });
+  }
+  if (!Number.isFinite(openingBal) || openingBal < 0) {
+    return res.status(400).json({ message: 'الرصيد الافتتاحي غير صالح' });
+  }
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO treasuries (name, balance, is_active, is_system_default)
+       VALUES ($1, $2, TRUE, FALSE)
+       RETURNING id, name, balance, is_active, COALESCE(is_system_default, FALSE) AS is_system_default`,
+      [name, roundMoney(openingBal)]
+    );
+    await safeLogAudit(req, 'CREATE_TREASURY_ACCOUNT', `إضافة خزينة: ${name}`);
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    if (e.code === '23505') {
+      return res.status(409).json({ message: 'اسم الخزينة موجود بالفعل' });
+    }
+    console.error('CREATE_TREASURY_ACCOUNT_ERROR:', e);
+    res.status(500).json({ message: 'تعذر إضافة الخزينة' });
+  }
+});
+
+router.patch('/accounts/:id/toggle-active', authenticate, async (req, res) => {
+  if (!canManageTreasury(req)) {
+    return res.status(403).json({ message: 'تعديل حالة الخزائن متاح للأدمن فقط' });
+  }
+  const id = parsePositiveInt(req.params.id);
+  if (!id) return res.status(400).json({ message: 'معرّف الخزينة غير صالح' });
+  try {
+    const curRes = await pool.query(
+      'SELECT id, name, is_active, COALESCE(is_system_default, FALSE) AS is_system_default FROM treasuries WHERE id = $1',
+      [id]
+    );
+    if (!curRes.rows.length) return res.status(404).json({ message: 'الخزينة غير موجودة' });
+    const acc = curRes.rows[0];
+    if (acc.is_system_default) {
+      return res.status(400).json({ message: 'لا يمكن تعطيل الخزينة الافتراضية الثابتة (درج النقدية)' });
+    }
+    const nextActive = !acc.is_active;
+    const { rows } = await pool.query(
+      `UPDATE treasuries SET is_active = $1 WHERE id = $2
+       RETURNING id, name, balance, is_active, COALESCE(is_system_default, FALSE) AS is_system_default`,
+      [nextActive, id]
+    );
+    await safeLogAudit(req, 'TOGGLE_TREASURY_ACCOUNT', `${nextActive ? 'تفعيل' : 'تعطيل'} خزينة: ${acc.name}`);
+    res.json(rows[0]);
+  } catch (e) {
+    console.error('TOGGLE_TREASURY_ACCOUNT_ERROR:', e);
+    res.status(500).json({ message: 'تعذر تحديث حالة الخزينة' });
   }
 });
 
@@ -317,7 +350,7 @@ router.get('/categories', authenticate, async (req, res) => {
   }
 });
 
-router.post('/categories', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.post('/categories', authenticate, authorizeAny(['treasury.manage', 'users.manage']), async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const type = req.body?.voucher_type === 'in' ? 'in' : 'out';
   if (!name) return res.status(400).json({ message: 'اسم البند مطلوب' });
@@ -337,7 +370,7 @@ router.post('/categories', authenticate, authorize('treasury.manage'), async (re
   }
 });
 
-router.delete('/categories/:id', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.delete('/categories/:id', authenticate, authorizeAny(['treasury.manage', 'users.manage']), async (req, res) => {
   const id = parsePositiveInt(req.params.id);
   if (!id) return res.status(400).json({ message: 'معرّف البند غير صالح' });
 
@@ -367,7 +400,7 @@ router.get('/open-invoices', authenticate, async (req, res) => {
   }
 });
 
-router.post('/vouchers', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.post('/vouchers', authenticate, authorizeAny(['treasury.manage', 'users.manage']), async (req, res) => {
   const body = req.body || {};
   const type = body.voucher_type === 'in' ? 'in' : body.voucher_type === 'out' ? 'out' : null;
   const amount = parsePositiveAmount(body.amount);
@@ -490,7 +523,7 @@ router.post('/vouchers', authenticate, authorize('treasury.manage'), async (req,
   }
 });
 
-router.post('/transfers', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.post('/transfers', authenticate, authorizeAny(['treasury.manage', 'treasury.transfer']), async (req, res) => {
   const body = req.body || {};
   const fromTreasuryId = parsePositiveInt(body.from_treasury_id);
   const toTreasuryId = parsePositiveInt(body.to_treasury_id);
@@ -566,7 +599,7 @@ router.post('/transfers', authenticate, authorize('treasury.manage'), async (req
   }
 });
 
-router.put('/vouchers/:id', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.put('/vouchers/:id', authenticate, authorizeAny(['treasury.manage', 'users.manage']), async (req, res) => {
   const id = parsePositiveInt(req.params.id);
   const body = req.body || {};
   const nextAmount = parsePositiveAmount(body.amount);
@@ -648,7 +681,7 @@ router.put('/vouchers/:id', authenticate, authorize('treasury.manage'), async (r
   }
 });
 
-router.delete('/vouchers/:id', authenticate, authorize('treasury.manage'), async (req, res) => {
+router.delete('/vouchers/:id', authenticate, authorizeAny(['treasury.manage', 'treasury.delete_voucher']), async (req, res) => {
   const id = parsePositiveInt(req.params.id);
   if (!id) return res.status(400).json({ message: 'رقم السند غير صالح' });
 

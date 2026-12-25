@@ -1,20 +1,16 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
-const { authenticate, authorize } = require('../middleware/auth');
-const { getUserId, isAdminUser, safeAudit } = require('../utils/authHelpers');
+const { authenticate, authorizeAny } = require('../middleware/auth');
+const { createSafeAudit, getUserId, isAdminUser, roundMoney } = require('../utils/routeHelpers');
+const { logAudit } = require('../middleware/auth');
+const safeAudit = createSafeAudit(logAudit, 'CUSTOMERS_AUDIT');
 const { sendCsv, parseCsvRows } = require('../utils/csv');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['cash', 'visa', 'instapay', 'wallet']);
 
 router.use(authenticate);
-router.use((req, res, next) => {
-  if (isAdminUser(req)) return next();
-  if (typeof authorize === 'function') {
-    return authorize('pos.sell')(req, res, next);
-  }
-  return next();
-});
+router.use(authorizeAny(['customers.manage', 'customers.edit_address', 'pos.sell', 'users.manage']));
 
 const buildCustomersQueryParams = (req) => ({
   q: String(req.query.q ?? '').trim(),
@@ -87,7 +83,7 @@ const fetchCustomersWithBalances = async (q) => {
     const opening = Number(r.opening_balance || 0);
     const invoiceDebt = Number(r.invoice_debt || 0);
     const manualPaid = Number(r.manual_payments || 0);
-    const balance = Number((opening + invoiceDebt - manualPaid).toFixed(2));
+    const balance = roundMoney(opening + invoiceDebt - manualPaid);
     const lastActivity = r.last_invoice_at || r.last_activity_at || r.created_at;
     const isInactive = !lastActivity || new Date(lastActivity) < sixMonthsAgo;
 
@@ -217,23 +213,30 @@ router.put('/:id', async (req, res) => {
   }
 
   try {
-    const result = await pool.query(
-      `UPDATE customers
-       SET name = $1, phone1 = $2, phone2 = $3, address = $4,
-           category = $5, opening_balance = $6, notes = $7
-       WHERE id = $8
-       RETURNING *`,
-      [
-        cleanName,
-        String(phone1 || '').trim(),
-        String(phone2 || '').trim(),
-        String(address || '').trim(),
-        String(category || 'عادي').trim() || 'عادي',
-        Number(openingNum.toFixed(2)),
-        String(notes || '').trim(),
-        id,
-      ]
-    );
+    const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const addressOnly = !isAdminUser(req) && !perms.includes('customers.manage') && perms.includes('customers.edit_address');
+    const result = addressOnly
+      ? await pool.query(
+          `UPDATE customers SET address = $1 WHERE id = $2 RETURNING *`,
+          [String(address || '').trim(), id]
+        )
+      : await pool.query(
+          `UPDATE customers
+           SET name = $1, phone1 = $2, phone2 = $3, address = $4,
+               category = $5, opening_balance = $6, notes = $7
+           WHERE id = $8
+           RETURNING *`,
+          [
+            cleanName,
+            String(phone1 || '').trim(),
+            String(phone2 || '').trim(),
+            String(address || '').trim(),
+            String(category || 'عادي').trim() || 'عادي',
+            Number(openingNum.toFixed(2)),
+            String(notes || '').trim(),
+            id,
+          ]
+        );
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'العميل غير موجود' });
     }
@@ -593,5 +596,110 @@ router.get('/:id/statement', async (req, res) => {
     res.status(500).json({ message: 'تعذر جلب كشف الحساب', error: err.message });
   }
 });
+
+
+/**
+ * GET /api/customers/:id/discounts
+ */
+router.get(
+  '/:id/discounts',
+  authorizeAny(['customers.special_discounts', 'customers.manage', 'pos.sell', 'users.manage']),
+  async (req, res) => {
+    const customerId = Number(req.params.id);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return res.status(400).json({ message: 'رقم العميل غير صالح' });
+    }
+    try {
+      const { rows } = await pool.query(
+        `SELECT d.id, d.customer_id, d.product_id, d.discount_type, d.discount_value, d.is_active,
+                p.name AS product_name, p.sale_price, p.barcode
+         FROM customer_product_discounts d
+         JOIN products p ON p.id = d.product_id
+         WHERE d.customer_id = $1 AND d.is_active = TRUE
+         ORDER BY d.id DESC`,
+        [customerId]
+      );
+      res.json(rows);
+    } catch (err) {
+      console.error('GET CUSTOMER DISCOUNTS ERROR:', err);
+      res.status(500).json({ message: 'تعذر جلب خصومات العميل', error: err.message });
+    }
+  }
+);
+
+/**
+ * POST /api/customers/:id/discounts
+ */
+router.post(
+  '/:id/discounts',
+  authorizeAny(['customers.special_discounts', 'users.manage']),
+  async (req, res) => {
+    const customerId = Number(req.params.id);
+    const productId = Number(req.body?.product_id);
+    const discountType = req.body?.discount_type === 'amount' ? 'amount' : 'percent';
+    const discountValue = Number(req.body?.discount_value);
+
+    if (!Number.isInteger(customerId) || customerId <= 0 || !Number.isInteger(productId) || productId <= 0) {
+      return res.status(400).json({ message: 'العميل أو الصنف غير صالح' });
+    }
+    if (!Number.isFinite(discountValue) || discountValue < 0) {
+      return res.status(400).json({ message: 'قيمة الخصم غير صالحة' });
+    }
+    if (discountType === 'percent' && discountValue > 100) {
+      return res.status(400).json({ message: 'نسبة الخصم لا يمكن أن تتجاوز 100%' });
+    }
+
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO customer_product_discounts
+           (customer_id, product_id, discount_type, discount_value, created_by, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, $5, TRUE, NOW())
+         ON CONFLICT (customer_id, product_id) DO UPDATE SET
+           discount_type = EXCLUDED.discount_type,
+           discount_value = EXCLUDED.discount_value,
+           is_active = TRUE,
+           updated_at = NOW()
+         RETURNING *`,
+        [customerId, productId, discountType, discountValue, getUserId(req)]
+      );
+      await safeAudit(
+        getUserId(req),
+        'SET_CUSTOMER_DISCOUNT',
+        `خصم للعميل #${customerId} على الصنف #${productId}: ${discountValue} (${discountType})`
+      );
+      res.status(201).json({ message: 'تم حفظ الخصم الخاص بنجاح', discount: rows[0] });
+    } catch (err) {
+      console.error('SET CUSTOMER DISCOUNT ERROR:', err);
+      res.status(500).json({ message: 'تعذر حفظ الخصم الخاص', error: err.message });
+    }
+  }
+);
+
+/**
+ * DELETE /api/customers/:id/discounts/:discountId
+ */
+router.delete(
+  '/:id/discounts/:discountId',
+  authorizeAny(['customers.special_discounts', 'users.manage']),
+  async (req, res) => {
+    const customerId = Number(req.params.id);
+    const discountId = Number(req.params.discountId);
+    if (!Number.isInteger(customerId) || customerId <= 0 || !Number.isInteger(discountId) || discountId <= 0) {
+      return res.status(400).json({ message: 'معرّف الخصم أو العميل غير صالح' });
+    }
+    try {
+      const { rowCount } = await pool.query(
+        'DELETE FROM customer_product_discounts WHERE id = $1 AND customer_id = $2',
+        [discountId, customerId]
+      );
+      if (!rowCount) return res.status(404).json({ message: 'الخصم غير موجود' });
+      await safeAudit(getUserId(req), 'DELETE_CUSTOMER_DISCOUNT', `حذف خصم #${discountId} للعميل #${customerId}`);
+      res.json({ message: 'تم حذف الخصم الخاص بنجاح' });
+    } catch (err) {
+      console.error('DELETE CUSTOMER DISCOUNT ERROR:', err);
+      res.status(500).json({ message: 'تعذر حذف الخصم', error: err.message });
+    }
+  }
+);
 
 module.exports = router;

@@ -2,7 +2,8 @@ const express = require('express');
 const crypto = require('crypto');
 const router = express.Router();
 const pool = require('../config/db');
-const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { authenticate, authorizeAny, logAudit } = require('../middleware/auth');
+const { createSafeAudit, getUserId, isAdminUser, hasPermission, roundMoney } = require('../utils/routeHelpers');
 const {
   formatDateOnly,
   deductFromOldestBatches,
@@ -12,33 +13,8 @@ const {
 const ALLOWED_PAYMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet', 'credit'];
 const ALLOWED_SETTLEMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
 
-const getUserId = (req) =>
-  req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
-
-const isAdminUser = (req) => {
-  const role = String(req.user?.role ?? req.user?.role_name ?? '').toLowerCase();
-  const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-  return (
-    role === 'admin' ||
-    role === 'super_admin' ||
-    req.user?.is_admin === true ||
-    permissions.includes('users.manage')
-  );
-};
-
-const canManageInventory = (req) => {
-  const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-  return isAdminUser(req) || permissions.includes('inventory.manage');
-};
-
-const safeAudit = async (userId, action, details) => {
-  if (typeof logAudit !== 'function' || !userId) return;
-  try {
-    await logAudit(userId, action, details);
-  } catch (err) {
-    console.error('AUDIT LOG ERROR:', err.message);
-  }
-};
+const canManageInventory = (req) => hasPermission(req, 'inventory.manage');
+const safeAudit = createSafeAudit(logAudit, 'POS_AUDIT');
 
 const generateInvoiceNumber = () => {
   const now = new Date();
@@ -89,13 +65,7 @@ const formatInvoiceRow = (inv) => ({
 });
 
 router.use(authenticate);
-router.use((req, res, next) => {
-  if (isAdminUser(req)) return next();
-  if (typeof authorize === 'function') {
-    return authorize('pos.sell')(req, res, next);
-  }
-  return next();
-});
+router.use(authorizeAny(['pos.sell', 'pos.view_all_shifts', 'pos.view_today_invoices', 'users.manage']));
 
 // ============================================================
 // 1. إدارة الورديات (POS Shifts)
@@ -440,21 +410,34 @@ router.get('/sales', async (req, res) => {
          LIMIT $2`,
         [shiftId, limit]
       );
-    } else if (admin) {
-      result = await pool.query(
-        `SELECT * FROM sales_invoices
-         ORDER BY created_at DESC
-         LIMIT $1`,
-        [limit]
-      );
     } else {
-      result = await pool.query(
-        `SELECT * FROM sales_invoices
-         WHERE user_id = $1
-         ORDER BY created_at DESC
-         LIMIT $2`,
-        [userId, limit]
-      );
+      const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+      const viewAll = admin || perms.includes('pos.view_all_shifts');
+      const todayOnly = !viewAll && perms.includes('pos.view_today_invoices');
+      if (viewAll) {
+        result = await pool.query(
+          `SELECT * FROM sales_invoices
+           ORDER BY created_at DESC
+           LIMIT $1`,
+          [limit]
+        );
+      } else if (todayOnly) {
+        result = await pool.query(
+          `SELECT * FROM sales_invoices
+           WHERE created_at::date = CURRENT_DATE
+           ORDER BY created_at DESC
+           LIMIT $1`,
+          [limit]
+        );
+      } else {
+        result = await pool.query(
+          `SELECT * FROM sales_invoices
+           WHERE user_id = $1
+           ORDER BY created_at DESC
+           LIMIT $2`,
+          [userId, limit]
+        );
+      }
     }
 
     res.json(result.rows.map(formatInvoiceRow));
@@ -624,6 +607,40 @@ router.post('/sales', async (req, res) => {
       return res.status(400).json({ message: 'يجب فتح وردية أولاً قبل إتمام عملية البيع' });
     }
 
+    const rawCustomerId = customer_id ?? customerId ?? null;
+    let resolvedCustomerId =
+      rawCustomerId !== null &&
+      rawCustomerId !== '' &&
+      Number.isInteger(Number(rawCustomerId)) &&
+      Number(rawCustomerId) > 0
+        ? Number(rawCustomerId)
+        : null;
+    if (resolvedCustomerId) {
+      const custCheck = await client.query(`SELECT id FROM customers WHERE id = $1`, [resolvedCustomerId]);
+      if (custCheck.rows.length === 0) resolvedCustomerId = null;
+    }
+    if (!resolvedCustomerId && cleanedCustomer && cleanedCustomer !== 'عميل نقدي') {
+      const byNameRes = await client.query(
+        `SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) ORDER BY id ASC LIMIT 1`,
+        [cleanedCustomer]
+      );
+      if (byNameRes.rows.length > 0) resolvedCustomerId = byNameRes.rows[0].id;
+    }
+
+    const specialDiscountMap = new Map();
+    if (resolvedCustomerId && aggregatedQty.size > 0) {
+      const productIds = Array.from(aggregatedQty.keys());
+      const discRows = await client.query(
+        `SELECT product_id, discount_type, discount_value
+         FROM customer_product_discounts
+         WHERE customer_id = $1 AND product_id = ANY($2::int[]) AND is_active = TRUE`,
+        [resolvedCustomerId, productIds]
+      );
+      for (const row of discRows.rows) {
+        specialDiscountMap.set(Number(row.product_id), row);
+      }
+    }
+
     const preparedItems = [];
     let subtotal = 0;
 
@@ -655,7 +672,16 @@ router.post('/sales', async (req, res) => {
         });
       }
 
-      const { effectivePrice: unitPrice } = getEffectivePrice(product);
+      const { effectivePrice: baseUnitPrice } = getEffectivePrice(product);
+      let unitPrice = baseUnitPrice;
+      const d = specialDiscountMap.get(Number(product.id));
+      if (d) {
+        const val = Number(d.discount_value || 0);
+        unitPrice =
+          d.discount_type === 'amount'
+            ? Math.max(0, roundMoney(baseUnitPrice - val))
+            : Math.max(0, roundMoney(baseUnitPrice * (1 - val / 100)));
+      }
       const costPrice = Number(product.cost_price || 0);
       const lineSubtotal = Number((unitPrice * quantity).toFixed(2));
 
@@ -744,30 +770,6 @@ router.post('/sales', async (req, res) => {
           : 0;
       remainingAmount = 0;
       paymentStatus = 'PAID';
-    }
-
-    const rawCustomerId = customer_id ?? customerId ?? null;
-    let resolvedCustomerId =
-      rawCustomerId !== null &&
-      rawCustomerId !== '' &&
-      Number.isInteger(Number(rawCustomerId)) &&
-      Number(rawCustomerId) > 0
-        ? Number(rawCustomerId)
-        : null;
-
-    if (resolvedCustomerId) {
-      const custCheck = await client.query(`SELECT id FROM customers WHERE id = $1`, [resolvedCustomerId]);
-      if (custCheck.rows.length === 0) resolvedCustomerId = null;
-    }
-
-    if (!resolvedCustomerId && cleanedCustomer && cleanedCustomer !== 'عميل نقدي') {
-      const byNameRes = await client.query(
-        `SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) ORDER BY id ASC LIMIT 1`,
-        [cleanedCustomer]
-      );
-      if (byNameRes.rows.length > 0) {
-        resolvedCustomerId = byNameRes.rows[0].id;
-      }
     }
 
     const invoiceNumber = generateInvoiceNumber();

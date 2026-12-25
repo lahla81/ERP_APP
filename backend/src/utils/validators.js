@@ -1,20 +1,8 @@
-/**
- * دوال تحقق وتنظيف المدخلات المشتركة (النصوص، الروابط، البريد، والأرقام)
- * المسار: backend/src/utils/validators.js
- */
-
 const { HttpError } = require('./http');
 
-/** قص المسافات الزائدة وتحديد طول أقصى آمن للنصوص */
 const cleanText = (value, maxLength = 500) =>
   String(value ?? '').trim().slice(0, maxLength);
 
-/**
- * تنظيف رابط خارجي ومنع البروتوكولات الخطرة (javascript:, data:, vbscript:)
- * - يُرجِع '' إذا كان الحقل فارغاً
- * - يُرجِع null إذا كان البروتوكول غير آمن
- * - يضيف https:// تلقائياً عند غياب البروتوكول
- */
 const cleanUrl = (value) => {
   const trimmed = String(value ?? '').trim();
   if (!trimmed) return '';
@@ -22,11 +10,9 @@ const cleanUrl = (value) => {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 };
 
-/** التحقق الأساسي من صحة صيغة البريد الإلكتروني */
 const isValidEmail = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
 
-/** التحقق من رقم موجب تماماً (أكبر من صفر) أو إطلاق HttpError(400) */
 const parsePositiveNumber = (value, label = 'القيمة') => {
   if (value === '' || value === null || value === undefined) {
     throw new HttpError(400, `${label} مطلوبة`);
@@ -38,7 +24,6 @@ const parsePositiveNumber = (value, label = 'القيمة') => {
   return num;
 };
 
-/** التحقق من رقم غير سالب (صفر أو أكثر) أو إطلاق HttpError(400) */
 const parseNonNegativeNumber = (value, label = 'القيمة', defaultValue = null) => {
   if (value === '' || value === null || value === undefined) {
     if (defaultValue !== null) return defaultValue;

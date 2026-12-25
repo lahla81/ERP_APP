@@ -3,12 +3,28 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const { authenticate, logAudit } = require('../middleware/auth');
+const { createSafeAudit } = require('../utils/routeHelpers');
 
 const router = express.Router();
+const safeAudit = createSafeAudit(logAudit, 'AUTH_AUDIT');
 
-// تسجيل الدخول
+const PERMISSIONS_QUERY = `
+  SELECT
+    p.code,
+    CASE
+      WHEN up.allowed IS NOT NULL THEN up.allowed
+      ELSE (rp.permission_id IS NOT NULL)
+    END AS effective_allowed
+  FROM permissions p
+  LEFT JOIN role_permissions rp
+    ON rp.role_id = $1 AND rp.permission_id = p.id
+  LEFT JOIN user_permissions up
+    ON up.user_id = $2 AND up.permission_id = p.id
+`;
+
 router.post('/login', async (req, res) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
+
   try {
     const userRes = await pool.query(
       `SELECT u.*, r.name AS role_name, r.description AS role_desc
@@ -17,8 +33,7 @@ router.post('/login', async (req, res) => {
        WHERE u.username = $1`,
       [username]
     );
-
-    if (userRes.rows.length === 0) {
+    if (!userRes.rows.length) {
       return res.status(401).json({ message: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
     }
 
@@ -27,18 +42,15 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ message: 'هذا الحساب موقوف' });
     }
 
-    const validPassword = await bcrypt.compare(password, user.password_hash);
+    const validPassword = await bcrypt.compare(String(password || ''), user.password_hash);
     if (!validPassword) {
       return res.status(401).json({ message: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
     }
 
-    const permRes = await pool.query(
-      `SELECT p.code FROM role_permissions rp
-       JOIN permissions p ON rp.permission_id = p.id
-       WHERE rp.role_id = $1`,
-      [user.role_id]
-    );
-    const permissions = permRes.rows.map((r) => r.code);
+    const permRes = await pool.query(PERMISSIONS_QUERY, [user.role_id, user.id]);
+    const permissions = permRes.rows
+      .filter((row) => Boolean(row.effective_allowed))
+      .map((row) => row.code);
 
     const token = jwt.sign(
       { id: user.id, username: user.username, role: user.role_name },
@@ -46,9 +58,9 @@ router.post('/login', async (req, res) => {
       { expiresIn: '12h' }
     );
 
-    await logAudit(user.id, 'LOGIN', `تم تسجيل الدخول بواسطة ${user.username}`);
+    await safeAudit(user.id, 'LOGIN', `تم تسجيل الدخول بواسطة ${user.username}`);
 
-    res.json({
+    return res.json({
       token,
       user: {
         id: user.id,
@@ -60,13 +72,13 @@ router.post('/login', async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ message: 'خطأ في الخادم', error: err.message });
+    console.error('LOGIN ERROR:', err);
+    return res.status(500).json({ message: 'خطأ في الخادم' });
   }
 });
 
-// جلب بيانات المستخدم الحالي
 router.get('/me', authenticate, (req, res) => {
-  res.json({ user: req.user });
+  return res.json({ user: req.user });
 });
 
 module.exports = router;

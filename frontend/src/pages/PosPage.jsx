@@ -63,6 +63,19 @@ const SETTLEMENT_METHODS = [
   { id: 'wallet', label: 'محفظة', Icon: Wallet },
 ];
 
+function computeSpecialDiscountPrice(product, specialDiscount) {
+  const basePrice = getProductPrice(product);
+  if (!specialDiscount) {
+    return { unitPrice: basePrice, basePrice, specialDiscount: null };
+  }
+  const val = Number(specialDiscount.discount_value || 0);
+  const unitPrice =
+    specialDiscount.discount_type === 'amount'
+      ? Math.max(0, Number((basePrice - val).toFixed(2)))
+      : Math.max(0, Number((basePrice * (1 - val / 100)).toFixed(2)));
+  return { unitPrice, basePrice, specialDiscount };
+}
+
 function OpenShiftCard({ openingCashInput, onChange, onSubmit, loading, currency }) {
   return (
     <div className="df-panel df-pos-center-card">
@@ -107,6 +120,7 @@ function PosCommandBar({
   onSearchChange,
   showSearchDropdown,
   dropdownProducts,
+  customerDiscountsMap,
   onPickDropdownProduct,
   showCatalog,
   onToggleCatalog,
@@ -164,7 +178,8 @@ function PosCommandBar({
                   </div>
                 ) : (
                   dropdownProducts.slice(0, 8).map((product) => {
-                    const price = getProductPrice(product);
+                    const special = customerDiscountsMap?.get(Number(product.id)) || null;
+                    const { unitPrice } = computeSpecialDiscountPrice(product, special);
                     const stock = getProductStock(product);
                     return (
                       <button
@@ -179,7 +194,12 @@ function PosCommandBar({
                           <div className="df-mono" style={{ fontSize: 10.5, color: '#64748b' }}>{product.barcode || 'بدون باركود'}</div>
                         </div>
                         <div className="df-num" style={{ textAlign: 'left' }}>
-                          <div style={{ fontWeight: 800, color: '#0b74de' }}>{formatMoney(price, currency)}</div>
+                          <div style={{ fontWeight: 800, color: '#0b74de' }}>{formatMoney(unitPrice, currency)}</div>
+                          {special && (
+                            <div style={{ fontSize: 10, color: '#15803d', fontWeight: 700 }}>
+                              خصم خاص {special.discount_type === 'percent' ? `${special.discount_value}%` : formatMoney(special.discount_value, currency)}
+                            </div>
+                          )}
                           <div style={{ fontSize: 10.5, color: stock <= 0 ? '#dc2626' : '#15803d' }}>
                             {stock <= 0 ? 'نفد' : `متاح ${formatQty(stock)}`}
                           </div>
@@ -247,6 +267,7 @@ function ProductCatalogPanel({
   inStockCount,
   lowStockCount,
   filteredProducts,
+  customerDiscountsMap,
   stockFilter,
   onStockFilterChange,
   viewMode,
@@ -272,9 +293,10 @@ function ProductCatalogPanel({
       return (
         <div className="df-pos-products-grid">
           {filteredProducts.map((product) => {
-            const price = getProductPrice(product);
+            const special = customerDiscountsMap?.get(Number(product.id)) || null;
+            const { unitPrice, basePrice } = computeSpecialDiscountPrice(product, special);
             const stock = getProductStock(product);
-            const hasDiscount = product.discount_price !== null && Number(product.discount_price) > 0 && Number(product.discount_price) < Number(product.sale_price);
+            const hasDiscount = special || (product.discount_price !== null && Number(product.discount_price) > 0 && Number(product.discount_price) < Number(product.sale_price));
             const stockCls = stock <= 0 ? 'df-pos-stock-out' : stock <= 5 ? 'df-pos-stock-low' : 'df-pos-stock-ok';
             const imageUrl = resolveAssetUrl(product.image_url);
 
@@ -291,11 +313,16 @@ function ProductCatalogPanel({
                 <div className="df-pos-product-info">
                   <div className="df-pos-product-name">{product.name}</div>
                   {product.barcode && <div className="df-pos-product-code">{product.barcode}</div>}
+                  {special && (
+                    <div style={{ fontSize: 10, color: '#0b74de', fontWeight: 700 }}>
+                      خصم خاص {special.discount_type === 'percent' ? `${special.discount_value}%` : formatMoney(special.discount_value, currency)}
+                    </div>
+                  )}
                 </div>
                 <div className="df-pos-product-footer">
                   <div className="df-num">
-                    <span className="df-pos-price">{formatMoney(price, currency)}</span>
-                    {hasDiscount && <span className="df-pos-old-price">{formatMoney(product.sale_price)}</span>}
+                    <span className="df-pos-price">{formatMoney(unitPrice, currency)}</span>
+                    {hasDiscount && <span className="df-pos-old-price">{formatMoney(special ? basePrice : product.sale_price)}</span>}
                   </div>
                   <Plus size={14} color="#0b74de" />
                 </div>
@@ -320,14 +347,22 @@ function ProductCatalogPanel({
           </thead>
           <tbody>
             {filteredProducts.map((product) => {
-              const price = getProductPrice(product);
+              const special = customerDiscountsMap?.get(Number(product.id)) || null;
+              const { unitPrice } = computeSpecialDiscountPrice(product, special);
               const stock = getProductStock(product);
               const stockBadge = stock <= 0 ? 'df-badge-danger' : stock <= 5 ? 'df-badge-warning' : 'df-badge-success';
               return (
                 <tr key={product.id} className={stock <= 0 ? 'is-out' : ''}>
-                  <td><strong>{product.name}</strong></td>
+                  <td>
+                    <strong>{product.name}</strong>
+                    {special && (
+                      <span className="df-badge df-badge-info" style={{ marginRight: 6 }}>
+                        خصم خاص {special.discount_type === 'percent' ? `${special.discount_value}%` : formatMoney(special.discount_value, currency)}
+                      </span>
+                    )}
+                  </td>
                   <td className="df-text-center df-mono" style={{ color: '#64748b' }}>{product.barcode || '-'}</td>
-                  <td className="df-text-center df-num"><strong style={{ color: '#0b74de' }}>{formatMoney(price, currency)}</strong></td>
+                  <td className="df-text-center df-num"><strong style={{ color: '#0b74de' }}>{formatMoney(unitPrice, currency)}</strong></td>
                   <td className="df-text-center df-num"><span className={`df-badge ${stockBadge}`}>{formatQty(stock)}</span></td>
                   <td className="df-text-center">
                     <button type="button" disabled={stock <= 0} onClick={() => onAddToCart(product)} className="df-btn df-btn-primary df-btn-sm">
@@ -374,7 +409,7 @@ function CartItemsPanel({
   customerInputRef,
   customerName,
   onCustomerChange,
-  customerSuggestions,
+  customerOptions,
   showCustomerMenu,
   onToggleCustomerMenu,
   onSelectCustomer,
@@ -417,16 +452,16 @@ function CartItemsPanel({
               className={`df-input df-input-with-icon ${needsNamedCustomer ? 'df-pos-input-required' : ''}`}
             />
           </div>
-          {showCustomerMenu && customerSuggestions.length > 0 && (
+          {showCustomerMenu && customerOptions.length > 0 && (
             <div className="df-pos-customer-menu" role="listbox">
-              {customerSuggestions.map((name) => (
+              {customerOptions.map((cust) => (
                 <button
-                  key={name}
+                  key={`${cust.id ?? 'cash'}-${cust.name}`}
                   type="button"
-                  onMouseDown={(e) => { e.preventDefault(); onSelectCustomer(name); }}
+                  onMouseDown={(e) => { e.preventDefault(); onSelectCustomer(cust); }}
                   className="df-pos-customer-option"
                 >
-                  <span>{name}</span>
+                  <span>{cust.name}</span>
                   <span style={{ fontSize: 10.5, color: '#64748b' }}>اختيار</span>
                 </button>
               ))}
@@ -460,6 +495,15 @@ function CartItemsPanel({
                   <td>
                     <div style={{ fontWeight: 700, color: '#1e293b' }}>{item.name}</div>
                     <div className="df-num" style={{ fontSize: 11, color: '#64748b' }}>{formatMoney(item.price, currency)}</div>
+                    {item.special_discount && (
+                      <div className="df-hint" style={{ color: '#0b74de', fontWeight: 700, marginTop: 2 }}>
+                        خصم خاص:{' '}
+                        {item.special_discount.discount_type === 'percent'
+                          ? `${item.special_discount.discount_value}%`
+                          : formatMoney(item.special_discount.discount_value, currency)}{' '}
+                        (الأصل: {formatMoney(item.base_price, currency)})
+                      </div>
+                    )}
                   </td>
                   <td className="df-text-center">
                     <div className="df-pos-qty-box">
@@ -786,7 +830,7 @@ function CloseShiftSummaryModal({ summary, onClose, currency }) {
             <table className="df-pos-summary-table df-num">
               <tbody>
                 <tr><td>الرصيد الافتتاحي</td><td>{formatMoney(summary.opening_cash, currency)}</td></tr>
-                <tr><td>مبيعات نقدية (محصَّلة)</td><td style={{ color: '#15803d' }}>{formatMoney(summary.cash_sales, currency)}</td></tr>
+                <tr><td>مبيعات نقدية (محصَّلة)</td><td style={{ color: '#15803d' }}>{formatMoney(summary.cash_sales, currency)}</td></tr>
                 <tr><td style={{ color: '#b91c1c' }}>مرتجعات نقدية</td><td style={{ color: '#b91c1c' }}>- {formatMoney(summary.cash_returns, currency)}</td></tr>
                 {Number(summary.delivery_cash_paid || 0) > 0 && (
                   <tr><td style={{ color: '#0369a1' }}>مصاريف توصيل (مدفوعة من الدرج)</td><td style={{ color: '#0369a1' }}>- {formatMoney(summary.delivery_cash_paid, currency)}</td></tr>
@@ -794,9 +838,9 @@ function CloseShiftSummaryModal({ summary, onClose, currency }) {
                 <tr><td><strong>النقدية المتوقعة بالدرج</strong></td><td><strong>{formatMoney(summary.expected_cash, currency)}</strong></td></tr>
                 <tr><td><strong>النقدية الفعلية المدخلة</strong></td><td style={{ color: '#0b74de' }}><strong>{formatMoney(summary.actual_cash, currency)}</strong></td></tr>
                 <tr><td><strong>الفرق (عجز / زيادة)</strong></td><td style={{ fontSize: 14, color: diffColor }}>{formatMoney(summary.difference, currency)}</td></tr>
-                <tr><td>فيزا (محصَّل)</td><td>{formatMoney(summary.visa_sales, currency)}</td></tr>
-                <tr><td>إنستاباي (محصَّل)</td><td>{formatMoney(summary.instapay_sales, currency)}</td></tr>
-                <tr><td>محفظة إلكترونية (محصَّل)</td><td>{formatMoney(summary.wallet_sales, currency)}</td></tr>
+                <tr><td>فيزا (محصَّل)</td><td>{formatMoney(summary.visa_sales, currency)}</td></tr>
+                <tr><td>إنستاباي (محصَّل)</td><td>{formatMoney(summary.instapay_sales, currency)}</td></tr>
+                <tr><td>محفظة إلكترونية (محصَّل)</td><td>{formatMoney(summary.wallet_sales, currency)}</td></tr>
                 <tr><td style={{ color: '#b45309' }}>آجل / متبقي على العملاء</td><td style={{ color: '#b45309' }}>{formatMoney(summary.credit_sales, currency)}</td></tr>
                 <tr className="df-pos-summary-total"><td>إجمالي المبيعات ({summary.invoice_count ?? 0} فاتورة)</td><td>{formatMoney(summary.total_sales, currency)}</td></tr>
               </tbody>
@@ -925,11 +969,14 @@ export default function PosPage() {
   const [showCatalog, setShowCatalog] = useState(false);
   const [stockFilter, setStockFilter] = useState('all');
   const [viewMode, setViewMode] = useState('grid');
-  const [customerNames, setCustomerNames] = useState(['عميل نقدي']);
+  const [customersCatalog, setCustomersCatalog] = useState([{ id: null, name: 'عميل نقدي' }]);
   const [showCustomerMenu, setShowCustomerMenu] = useState(false);
 
   const [cart, setCart] = useState([]);
   const [customerName, setCustomerName] = useState('عميل نقدي');
+  const [selectedCustomerId, setSelectedCustomerId] = useState(null);
+  const [customerDiscountsMap, setCustomerDiscountsMap] = useState(() => new Map());
+
   const [paymentMode, setPaymentMode] = useState('cash');
   const [partialMethod, setPartialMethod] = useState('cash');
   const [discount, setDiscount] = useState('');
@@ -980,6 +1027,8 @@ export default function PosPage() {
   const resetAndCloseInvoice = useCallback(() => {
     setCart([]);
     setCustomerName('عميل نقدي');
+    setSelectedCustomerId(null);
+    setCustomerDiscountsMap(new Map());
     setDiscount('');
     setDeliveryFee('');
     setDeliveryPaidFromDrawer(false);
@@ -1023,6 +1072,47 @@ export default function PosPage() {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [showSearchDropdown]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedCustomerId) {
+      setCustomerDiscountsMap(new Map());
+      return;
+    }
+    api
+      .get(`/customers/${selectedCustomerId}/discounts`, { skipAuthRedirect: true })
+      .then((rows) => {
+        if (cancelled) return;
+        const map = new Map();
+        if (Array.isArray(rows)) {
+          rows.forEach((d) => {
+            if (d?.product_id) map.set(Number(d.product_id), d);
+          });
+        }
+        setCustomerDiscountsMap(map);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomerDiscountsMap(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCustomerId]);
+
+  useEffect(() => {
+    setCart((prevCart) =>
+      prevCart.map((item) => {
+        const special = customerDiscountsMap.get(Number(item.id)) || null;
+        const { unitPrice, basePrice, specialDiscount } = computeSpecialDiscountPrice(item, special);
+        return {
+          ...item,
+          price: unitPrice,
+          base_price: basePrice,
+          special_discount: specialDiscount,
+        };
+      })
+    );
+  }, [customerDiscountsMap]);
+
   const fetchProducts = useCallback(async () => {
     setLoadingProducts(true);
     try {
@@ -1053,15 +1143,19 @@ export default function PosPage() {
     };
     init();
 
-    api.get('/pos/sales', { params: { limit: 150 }, skipAuthRedirect: true })
+    api.get('/customers', { skipAuthRedirect: true })
       .then((rows) => {
         if (!Array.isArray(rows)) return;
-        const set = new Set(['عميل نقدي']);
+        const list = [{ id: null, name: 'عميل نقدي' }];
+        const seen = new Set(['عميل نقدي']);
         rows.forEach((r) => {
-          const n = String(r?.customer_name || '').trim();
-          if (n) set.add(n);
+          const n = String(r?.name || '').trim();
+          if (n && !seen.has(n)) {
+            seen.add(n);
+            list.push({ id: r.id, name: n });
+          }
         });
-        setCustomerNames(Array.from(set));
+        setCustomersCatalog(list);
       })
       .catch(() => {});
 
@@ -1073,6 +1167,23 @@ export default function PosPage() {
   useEffect(() => {
     if (activeShift) searchInputRef.current?.focus();
   }, [activeShift]);
+
+  const handleCustomerInputChange = (val) => {
+    setCustomerName(val);
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed || trimmed === 'عميل نقدي') {
+      setSelectedCustomerId(null);
+      return;
+    }
+    const matched = customersCatalog.find((c) => c.id && c.name.toLowerCase() === trimmed);
+    setSelectedCustomerId(matched ? matched.id : null);
+  };
+
+  const handleSelectCustomer = (cust) => {
+    setCustomerName(cust.name);
+    setSelectedCustomerId(cust.id || null);
+    setShowCustomerMenu(false);
+  };
 
   const handleOpenShift = async (e) => {
     e.preventDefault();
@@ -1144,7 +1255,9 @@ export default function PosPage() {
       const stock = getProductStock(product);
       if (stock <= 0) return showAlert('error', `الصنف "${product.name}" غير متوفر في المخزون حالياً`);
 
-      const price = getProductPrice(product);
+      const special = customerDiscountsMap.get(Number(product.id)) || null;
+      const { unitPrice, basePrice, specialDiscount } = computeSpecialDiscountPrice(product, special);
+
       setCart((prevCart) => {
         const existing = prevCart.find((item) => item.id === product.id);
         if (existing) {
@@ -1152,12 +1265,33 @@ export default function PosPage() {
             showAlert('error', `الكمية المتاحة في المخزون للصنف "${product.name}" هي ${stock} فقط`);
             return prevCart;
           }
-          return prevCart.map((item) => item.id === product.id ? { ...item, quantity: Number((item.quantity + 1).toFixed(3)), stock, price } : item);
+          return prevCart.map((item) =>
+            item.id === product.id
+              ? {
+                  ...item,
+                  quantity: Number((item.quantity + 1).toFixed(3)),
+                  stock,
+                  price: unitPrice,
+                  base_price: basePrice,
+                  special_discount: specialDiscount,
+                }
+              : item
+          );
         }
-        return [...prevCart, { ...product, price, stock, quantity: 1 }];
+        return [
+          ...prevCart,
+          {
+            ...product,
+            price: unitPrice,
+            base_price: basePrice,
+            special_discount: specialDiscount,
+            stock,
+            quantity: 1,
+          },
+        ];
       });
     },
-    [showAlert]
+    [customerDiscountsMap, showAlert]
   );
 
   const handleBarcodeSubmit = async (e) => {
@@ -1291,6 +1425,7 @@ export default function PosPage() {
       try {
         const data = await api.post('/pos/sales', {
           shift_id: activeShift.id,
+          customer_id: selectedCustomerId,
           customer_name: trimmedCustomer || 'عميل نقدي',
           items: cart.map((item) => ({ product_id: item.id, quantity: item.quantity })),
           discount: discountValue,
@@ -1314,7 +1449,11 @@ export default function PosPage() {
           extra_charge_amount: rawSaved?.extra_charge_amount ?? extraChargeAmount,
         };
         if (trimmedCustomer) {
-          setCustomerNames((prev) => (prev.includes(trimmedCustomer) ? prev : [trimmedCustomer, ...prev]));
+          setCustomersCatalog((prev) =>
+            prev.some((c) => c.name === trimmedCustomer)
+              ? prev
+              : [{ id: selectedCustomerId, name: trimmedCustomer }, ...prev]
+          );
         }
         resetAndCloseInvoice();
         fetchProducts();
@@ -1334,6 +1473,7 @@ export default function PosPage() {
     [
       activeShift,
       cart,
+      selectedCustomerId,
       deliveryFeeValue,
       deliveryPaidFromDrawer,
       discountValue,
@@ -1367,6 +1507,7 @@ export default function PosPage() {
       id: Date.now(),
       time: new Date().toLocaleTimeString('ar-EG'),
       customerName: customerName.trim() || 'عميل نقدي',
+      customerId: selectedCustomerId,
       items: cart,
       discount: discount || '',
       deliveryFee: deliveryFee || '',
@@ -1385,6 +1526,7 @@ export default function PosPage() {
   }, [
     cart,
     customerName,
+    selectedCustomerId,
     deliveryFee,
     deliveryPaidFromDrawer,
     discount,
@@ -1401,6 +1543,7 @@ export default function PosPage() {
   const restoreHeldInvoice = (held) => {
     setCart(held.items || []);
     setCustomerName(held.customerName || 'عميل نقدي');
+    setSelectedCustomerId(held.customerId || null);
     setDiscount(held.discount || '');
     setDeliveryFee(held.deliveryFee || '');
     setDeliveryPaidFromDrawer(Boolean(held.deliveryPaidFromDrawer));
@@ -1480,10 +1623,10 @@ export default function PosPage() {
       })
     : [];
 
-  const customerSuggestions = customerNames.filter((name) => {
+  const customerOptions = customersCatalog.filter((cust) => {
     const q = customerName.trim().toLowerCase();
     if (!q || q === 'عميل نقدي') return true;
-    return name.toLowerCase().includes(q);
+    return cust.name.toLowerCase().includes(q);
   });
 
   const inStockCount = products.filter((p) => getProductStock(p) > 0).length;
@@ -1560,6 +1703,7 @@ export default function PosPage() {
             onSearchChange={(val) => { setSearchTerm(val); setShowSearchDropdown(Boolean(val.trim())); }}
             showSearchDropdown={showSearchDropdown}
             dropdownProducts={dropdownProducts}
+            customerDiscountsMap={customerDiscountsMap}
             onPickDropdownProduct={(product) => {
               addToCart(product);
               setSearchTerm('');
@@ -1597,11 +1741,11 @@ export default function PosPage() {
                 totalCartUnits={totalCartUnits}
                 customerInputRef={customerInputRef}
                 customerName={customerName}
-                onCustomerChange={setCustomerName}
-                customerSuggestions={customerSuggestions}
+                onCustomerChange={handleCustomerInputChange}
+                customerOptions={customerOptions}
                 showCustomerMenu={showCustomerMenu}
                 onToggleCustomerMenu={setShowCustomerMenu}
-                onSelectCustomer={(name) => { setCustomerName(name); setShowCustomerMenu(false); }}
+                onSelectCustomer={handleSelectCustomer}
                 needsNamedCustomer={needsNamedCustomer}
                 onClearCart={() => setCart([])}
                 onUpdateQty={updateQuantity}
@@ -1616,6 +1760,7 @@ export default function PosPage() {
                   inStockCount={inStockCount}
                   lowStockCount={lowStockCount}
                   filteredProducts={filteredProducts}
+                  customerDiscountsMap={customerDiscountsMap}
                   stockFilter={stockFilter}
                   onStockFilterChange={setStockFilter}
                   viewMode={viewMode}

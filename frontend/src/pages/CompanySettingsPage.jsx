@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { resolveAssetUrl, safeExternalUrl } from '../utils/format';
+import '../styles/company.css';
 
 /* --------------------------------------------------------------------------
    1. القيم الافتراضية وتعريف أقسام النموذج كبيانات منظّمة
@@ -131,105 +132,6 @@ const normalizeCompany = (data) => {
   });
   return result;
 };
-
-/* --------------------------------------------------------------------------
-   2. تنسيقات خاصة بصفحة بيانات الشركة فقط
-      (الأزرار، اللوحات، التنبيهات، والحقول تأتي من styles/daftra.css)
-   -------------------------------------------------------------------------- */
-const COMPANY_STYLES = `
-.df-comp-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 14px;
-  align-items: start;
-}
-.df-comp-col {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.df-comp-col > .df-panel {
-  margin-bottom: 0;
-}
-.df-comp-sticky {
-  position: sticky;
-  top: 12px;
-}
-.df-comp-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.df-comp-full {
-  grid-column: 1 / -1;
-}
-.df-comp-link-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.df-comp-logo-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  text-align: center;
-}
-.df-comp-logo-preview {
-  width: 150px;
-  height: 150px;
-  border-radius: var(--df-radius-lg);
-  border: 1.5px dashed var(--df-border-strong);
-  background: #f8fafc;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  color: var(--df-text-faint);
-  font-size: 12px;
-}
-.df-comp-logo-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  padding: 6px;
-}
-.df-comp-receipt {
-  border: 1px dashed var(--df-text-muted);
-  border-radius: var(--df-radius-lg);
-  padding: 14px;
-  background: var(--df-bg-surface);
-  font-size: 12px;
-  color: #111827;
-  text-align: center;
-}
-.df-comp-receipt img {
-  max-height: 60px;
-  max-width: 140px;
-  object-fit: contain;
-  margin-bottom: 6px;
-}
-.df-comp-receipt h4 {
-  margin: 2px 0;
-  font-size: 16px;
-  font-weight: 800;
-}
-.df-comp-receipt p {
-  margin: 2px 0;
-  color: #334155;
-}
-.df-comp-receipt-line {
-  border-top: 1px dashed var(--df-text-faint);
-  margin: 8px 0;
-}
-@media (max-width: 980px) {
-  .df-comp-layout { grid-template-columns: 1fr; }
-  .df-comp-sticky { position: static; }
-}
-@media (max-width: 640px) {
-  .df-comp-grid { grid-template-columns: 1fr; }
-}
-`;
 
 /* --------------------------------------------------------------------------
    3. مكوّنات فرعية صغيرة وواضحة
@@ -374,6 +276,7 @@ function ReceiptPreviewCard({ form, logoPreviewUrl }) {
           {fullAddress && <p>{fullAddress}</p>}
           {phones && <p dir="ltr">{phones}</p>}
           {form.website && <p dir="ltr">{form.website}</p>}
+          {form.currency && <p>العملة الافتراضية: {form.currency}</p>}
           {form.tax_number && <p>الرقم الضريبي: {form.tax_number}</p>}
           {form.commercial_register && <p>س.ت: {form.commercial_register}</p>}
           {form.receipt_header && <p>{form.receipt_header}</p>}
@@ -491,8 +394,6 @@ export default function CompanySettingsPage() {
 
   return (
     <div className="df-page">
-      <style>{COMPANY_STYLES}</style>
-
       {/* الشريط العلوي */}
       <header className="df-topbar">
         <div className="df-topbar-brand">

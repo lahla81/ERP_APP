@@ -41,6 +41,9 @@ import CustomersPage from './pages/CustomersPage';
 import PaymentVoucherPage from './pages/PaymentVoucherPage';
 import ReceiptVoucherPage from './pages/ReceiptVoucherPage';
 import TreasuryPage from './pages/TreasuryPage';
+import SuppliersPage from './pages/SuppliersPage';
+import SettingsPage from './pages/SettingsPage';
+import UsersPermissionsPage from './pages/UsersPermissionsPage';
 /* --------------------------------------------------------------------------
    1. تنسيقات خاصة بالقائمة الجانبية وشاشات الانتظار فقط
       (باقي الأزرار والجداول والبطاقات والتنبيهات تأتي من styles/daftra.css)
@@ -286,40 +289,6 @@ const PLACEHOLDER_MODULES = {
       'عرض تفاصيل مبيعات كل وردية حسب طريقة الدفع والمرتجعات',
     ],
   },
-  suppliers: {
-    title: 'الموردين',
-    subtitle: 'إدارة بيانات الموردين وأرصدتهم وكشوف حساباتهم (منفصلة عن المشتريات)',
-    category: 'الحسابات والإدارة',
-    Icon: Truck,
-    points: [
-      'إضافة وتعديل بيانات الموردين وأرقام التواصل والعناوين',
-      'عرض الرصيد الحالي لكل مورد (فواتير شراء، مرتجعات، سندات صرف وقبض)',
-      'استخراج كشف حساب تفصيلي للمورد خلال أي فترة زمنية',
-    ],
-    shortcut: { tab: 'purchases', label: 'الانتقال مؤقتاً إلى شاشة فاتورة الشراء' },
-  },
-  customers: {
-    title: 'حسابات العملاء',
-    subtitle: 'إدارة بيانات العملاء وأرصدتهم وكشوف حساباتهم',
-    category: 'الحسابات والإدارة',
-    Icon: Users,
-    points: [
-      'إضافة وتعديل بيانات العملاء وأرقام الهواتف والحد الائتماني',
-      'عرض المديونيات والأرصدة وربطها بالفواتير والمرتجعات وسندات القبض',
-      'استخراج كشف حساب تفصيلي للعميل مع طباعته',
-    ],
-  },
-  treasury: {
-    title: 'النقدية والخزائن',
-    subtitle: 'عرض أرصدة الخزائن المتاحة واستعراض حركة كل خزينة بالتفصيل',
-    category: 'الحسابات والإدارة',
-    Icon: Wallet,
-    points: [
-      'تعريف وإدارة الخزائن (درج الكاشير، الخزينة الرئيسية، المحافظ والحسابات)',
-      'عرض الرصيد اللحظي لكل خزينة وإجمالي النقدية المتاحة',
-      'استعراض سجل حركة الخزينة (داخل / خارج) حسب التاريخ ونوع الحركة',
-    ],
-  },
 };
 
 /* --------------------------------------------------------------------------
@@ -383,7 +352,33 @@ function PlaceholderScreen({ info, onOpenTab }) {
   const { Icon, title, subtitle, category, points, shortcut } = info;
   return (
     <div className="df-page">
-  
+      <div className="df-panel df-stub-card">
+        <div className="df-panel-header is-light">
+          <h3 className="df-panel-title">
+            <Icon size={17} color="#0b74de" /> {title}
+          </h3>
+          <span className="df-badge df-badge-info">{category}</span>
+        </div>
+        <div className="df-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ margin: 0, color: '#475569', fontSize: 13 }}>{subtitle}</p>
+          <ul className="df-stub-list">
+            {points.map((pt, idx) => (
+              <li key={idx}>{pt}</li>
+            ))}
+          </ul>
+          {shortcut && (
+            <div>
+              <button
+                type="button"
+                className="df-btn df-btn-soft-primary"
+                onClick={() => onOpenTab(shortcut.tab)}
+              >
+                {shortcut.label}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -493,7 +488,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (token && activeTab === 'users' && user?.permissions?.includes('users.manage')) {
+    const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+    if (token && activeTab === 'users' && perms.includes('users.manage')) {
       loadAdminData();
     }
   }, [token, activeTab, user, loadAdminData]);
@@ -570,6 +566,7 @@ function App() {
  // الصلاحيات
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const canManageInventory = permissions.includes('inventory.manage');
+  const canCreatePurchases = canManageInventory || permissions.includes('purchases.create');
   const canManageUsers = permissions.includes('users.manage');
   const canSellPos = permissions.includes('pos.sell');
   const canManageTreasury = permissions.includes('treasury.manage');
@@ -585,7 +582,7 @@ function App() {
   // 2. ابدأ فاتورة
   const newInvoiceItems = [
     { id: 'pos', label: 'فاتورة بيع', Icon: ShoppingCart, visible: canSellPos },
-    { id: 'purchases', label: 'فاتورة شراء', Icon: ShoppingBag, visible: canManageInventory },
+    { id: 'purchases', label: 'فاتورة شراء', Icon: ShoppingBag, visible: canCreatePurchases },
     { id: 'cash-out', label: 'صرف مبلغ', Icon: ArrowUpCircle, visible: canManageFinance },
     { id: 'cash-in', label: 'توريد مبلغ', Icon: ArrowDownCircle, visible: canManageFinance },
     { id: 'sales-return-new', label: 'مرتجع بيع', Icon: Undo2, visible: canSellPos },
@@ -661,16 +658,16 @@ function App() {
       <aside className="sidebar">
         <div className="sidebar-brand">ERP System</div>
         <nav className="sidebar-menu">
-          {/* 1. الإعدادات (أول تاب — وبداخله بيانات الشركة) */}
-          <SidebarGroup
-            label="الإعدادات"
-            Icon={Settings}
-            items={settingsItems}
-            activeTab={activeTab}
-            expanded={expandedGroups.settings}
-            onToggle={() => toggleGroup('settings')}
-            onSelect={openTab}
-          />
+          {/* 1. بيانات الشركة (أول تاب مستقل في الأعلى) */}
+          {canManageUsers && (
+            <button
+              type="button"
+              className={`menu-item ${activeTab === 'company-settings' ? 'active' : ''}`}
+              onClick={() => openTab('company-settings')}
+            >
+              <Building2 size={18} /> بيانات الشركة
+            </button>
+          )}
 
           {/* 2. النقدية والخزائن */}
           {canManageFinance && (
@@ -749,7 +746,7 @@ function App() {
             onSelect={openTab}
           />
 
-          {/* 9. المستخدمين والصلاحيات */}
+          {/* 9. المستخدمين والصلاحيات + الإعدادات (أسفل الشريط الجانبي) */}
           {canManageUsers && (
             <>
               <div className="df-nav-divider">الإدارة</div>
@@ -759,6 +756,13 @@ function App() {
                 onClick={() => openTab('users')}
               >
                 <ShieldCheck size={18} /> المستخدمين والصلاحيات
+              </button>
+              <button
+                type="button"
+                className={`menu-item ${activeTab === 'settings' ? 'active' : ''}`}
+                onClick={() => openTab('settings')}
+              >
+                <Settings size={18} /> الإعدادات
               </button>
             </>
           )}
@@ -780,160 +784,22 @@ function App() {
           {activeTab === 'pos' && canSellPos && <PosPage token={token} user={user} />}
           {activeTab === 'products' && canManageInventory && <ProductsPage token={token} />}
           {activeTab === 'replenishment' && canManageInventory && <ReplenishmentPage token={token} />}
-          {activeTab === 'purchases' && canManageInventory && <PurchasesPage token={token} />}
+          {activeTab === 'purchases' && canCreatePurchases && <PurchasesPage token={token} />}
           {activeTab === 'purchase-returns' && canManageInventory && <PurchaseReturnsPage token={token} />}
           {activeTab === 'company-settings' && canManageUsers && <CompanySettingsPage token={token} />}
           {activeTab === 'customers' && canManageFinance && <CustomersPage token={token} user={user} />}
-          {activeTab === 'cash-out' && canManageFinance && <PaymentVoucherPage />}
-          {activeTab === 'cash-in' && canManageFinance && <ReceiptVoucherPage />}
-          {activeTab === 'users' && canManageUsers && (
-            <div className="df-page">
-              {adminAlert.text && (
-                <div
-                  className={`df-alert df-alert-${
-                    adminAlert.type === 'success' ? 'success' : 'error'
-                  }`}
-                >
-                  <span>{adminAlert.text}</span>
-                  <button
-                    type="button"
-                    className="df-alert-close"
-                    onClick={() => setAdminAlert({ type: '', text: '' })}
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-              )}
-
-              <section className="df-panel">
-                <div className="df-panel-header is-light">
-                  <h3 className="df-panel-title">إضافة مستخدم جديد</h3>
-                </div>
-                <div className="df-panel-body">
-                  <form onSubmit={handleCreateUser} className="df-form-grid">
-                    <input
-                      className="df-input"
-                      placeholder="الاسم الكامل"
-                      value={newUser.full_name}
-                      onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
-                      required
-                    />
-                    <input
-                      className="df-input"
-                      placeholder="اسم المستخدم"
-                      value={newUser.username}
-                      onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
-                      required
-                    />
-                    <input
-                      className="df-input"
-                      type="password"
-                      placeholder="كلمة المرور"
-                      value={newUser.password}
-                      onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                      required
-                    />
-                    <select
-                      className="df-select"
-                      value={newUser.role_id}
-                      onChange={(e) => setNewUser({ ...newUser, role_id: e.target.value })}
-                      required
-                    >
-                      {roles.length === 0 && <option value="">لا توجد أدوار</option>}
-                      {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.description}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="submit" className="df-btn df-btn-success">
-                      حفظ المستخدم
-                    </button>
-                  </form>
-                </div>
-              </section>
-
-              <section className="df-panel">
-                <div className="df-panel-header is-light">
-                  <h3 className="df-panel-title">المستخدمون ({usersList.length})</h3>
-                </div>
-                <div className="df-panel-body">
-                  <div className="df-table-wrap">
-                    <table className="df-table df-table-light">
-                      <thead>
-                        <tr>
-                          <th>الاسم</th>
-                          <th>اسم المستخدم</th>
-                          <th>الدور</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usersList.length === 0 ? (
-                          <tr>
-                            <td colSpan="3" className="df-empty">
-                              لا يوجد مستخدمون مسجلون.
-                            </td>
-                          </tr>
-                        ) : (
-                          usersList.map((u) => (
-                            <tr key={u.id}>
-                              <td>{u.full_name}</td>
-                              <td>{u.username}</td>
-                              <td>{u.role_desc}</td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </section>
-
-              <section className="df-panel">
-                <div className="df-panel-header is-light">
-                  <h3 className="df-panel-title">سجل الحركات (Audit Log)</h3>
-                </div>
-                <div className="df-panel-body">
-                  <div className="df-table-wrap df-table-scroll">
-                    <table className="df-table df-table-light">
-                      <thead>
-                        <tr>
-                          <th>المستخدم</th>
-                          <th>العملية</th>
-                          <th>التفاصيل</th>
-                          <th>التوقيت</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {logs.length === 0 ? (
-                          <tr>
-                            <td colSpan="4" className="df-empty">
-                              لا توجد حركات مسجلة حتى الآن.
-                            </td>
-                          </tr>
-                        ) : (
-                          logs.map((l) => (
-                            <tr key={l.id}>
-                              <td>{l.username}</td>
-                              <td>{l.action}</td>
-                              <td>{l.details}</td>
-                              <td>{formatDateTime(l.created_at)}</td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </section>
-            </div>
+          {activeTab === 'settings' && canManageUsers && <SettingsPage />}
+          {activePlaceholder && activeTab !== 'settings' && (
+            <PlaceholderScreen info={activePlaceholder} onOpenTab={openTab} />
           )}
+         {activeTab === 'users' && canManageUsers && <UsersPermissionsPage />}
           {activeTab === 'cash-out' && canManageFinance && (
             <PaymentVoucherPage canEditDatetime={canEditTreasuryDatetime} />
           )}
           {activeTab === 'cash-in' && canManageFinance && (
             <ReceiptVoucherPage canEditDatetime={canEditTreasuryDatetime} />
           )}
+          {activeTab === 'suppliers' && canManageInventory && <SuppliersPage />}
           {activeTab === 'treasury' && canManageFinance && (
             <TreasuryPage canEditDatetime={canEditTreasuryDatetime} onOpenTab={openTab} />
           )}

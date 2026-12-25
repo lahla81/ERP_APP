@@ -1,0 +1,35 @@
+.df-pret-search {
+  width: 280px;
+  max-width: 100%;
+  flex: none;
+}
+
+.df-pret-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--df-border-light);
+}
+
+.df-pret-total-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.df-pret-total-val {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--df-danger);
+}
+
+.df-pret-item-line {
+  font-size: 11.5px;
+  color: #334155;
+  line-height: 1.55;
+}

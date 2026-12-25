@@ -1,0 +1,31 @@
+.df-sup-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+}
+
+.df-sup-card {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.df-sup-card-head {
+  background: #f1f5f9;
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.df-sup-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}

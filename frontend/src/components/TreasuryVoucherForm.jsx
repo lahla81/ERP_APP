@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import { formatMoney } from '../utils/format';
 import { useCompany } from '../context/CompanyContext';
 
-const PAYMENT_METHODS = ['درج النقدية', 'فيزا', 'انستاباي', 'محفظة'];
 
 const toList = (res) =>
   Array.isArray(res)
@@ -64,17 +63,13 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
     ])
       .then(([tr, cats, pts]) => {
         if (!active) return;
-        const rawTr = toList(tr);
-        const ordered = PAYMENT_METHODS.map((name, idx) => {
-          const found = rawTr.find((x) => x.name === name);
-          return found || { id: `fallback-${idx + 1}`, name, balance: 0, _fallback: true };
-        });
-        setTreasuries(ordered);
+        const listTr = toList(tr);
+        setTreasuries(listTr);
         setTreasuryId((prev) => {
-          const stillExists = ordered.some((t) => !t._fallback && String(t.id) === String(prev));
+          const stillExists = listTr.some((t) => String(t.id) === String(prev));
           if (stillExists) return prev;
-          const firstReal = ordered.find((x) => !x._fallback) || ordered[0];
-          return firstReal?.id ? String(firstReal.id) : '';
+          const defaultCash = listTr.find((x) => x.is_system_default) || listTr[0];
+          return defaultCash?.id ? String(defaultCash.id) : '';
         });
 
         setCategories(toList(cats));
@@ -274,7 +269,9 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
             {!partyId ? (
               <div className="df-hint">اختر مورداً أو عميلاً لعرض الفواتير المستحقة.</div>
             ) : invoices.length === 0 ? (
-              <div className="df-hint">لا توجد فواتير مفتوحة (يُحفظ كدفعة تحت الحساب).</div>
+              <div className="df-hint">
+                لا توجد فواتير مفتوحة — يُحفظ المبلغ كدفعة تحت الحساب في سجل سندات الخزينة{partyType === 'supplier' ? ' (تظهر في كشف حساب المورد)' : ' وتُزامن مع سدادات العميل'}.
+              </div>
             ) : (
               <table className="df-table df-table-light">
                 <thead>

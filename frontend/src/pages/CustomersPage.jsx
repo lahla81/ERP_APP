@@ -21,6 +21,7 @@ import { api } from '../api/client';
 import { formatDateTime, formatMoney, formatQty, PAYMENT_LABELS } from '../utils/format';
 import { buildCustomerLedger } from '../utils/ledger';
 import '../styles/customers.css';
+import CustomerSpecialDiscountsModal from '../components/CustomerSpecialDiscountsModal';
 
 const EMPTY_FORM = {
   name: '',
@@ -35,13 +36,17 @@ const EMPTY_FORM = {
 const DEFAULT_CATEGORIES = ['عادي', 'VIP', 'جملة', 'توصيل', 'صحي / كيتو'];
 const CATEGORIES_STORAGE_KEY = 'erp_customer_categories';
 
-export default function CustomersPage() {
+export default function CustomersPage({ user }) {
+  const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+  const canManageSpecialDiscounts =
+    perms.includes('customers.special_discounts') || perms.includes('users.manage');
+
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedInvoices, setExpandedInvoices] = useState({});
   const [filterMode, setFilterMode] = useState('all');
-
+  const [discountCustomer, setDiscountCustomer] = useState(null);
   const [ledgerModal, setLedgerModal] = useState({
     open: false,
     mode: 'summary',
@@ -601,7 +606,7 @@ export default function CustomersPage() {
                   <th className="df-text-center">الرصيد (دائن / مدين)</th>
                   <th className="df-text-center">التصنيف</th>
                   <th className="df-text-center">آخر فاتورة بيع</th>
-                  <th className="df-text-center" style={{ minWidth: 320 }}>إجراءات</th>
+                  <th className="df-text-center" style={{ minWidth: 360 }}>إجراءات</th>
                 </tr>
               </thead>
               <tbody>
@@ -641,10 +646,9 @@ export default function CustomersPage() {
                         <td className="df-text-center">
                           {c.last_invoice_at ? (
                             <div className="df-num">
-                              <div className="df-mono" style={{ fontSize: 11.5, fontWeight: 700, color: '#1b2a4a' }}>
-                                {c.last_invoice_number || 'فاتورة'}
+                              <div style={{ fontSize: 10.5, color: '#64748b' }}>
+                                {formatDateTime(c.last_invoice_at)}
                               </div>
-                              <div style={{ fontSize: 10.5, color: '#64748b' }}>{formatDateTime(c.last_invoice_at)}</div>
                             </div>
                           ) : (
                             <span style={{ color: '#94a3b8' }}>لا يوجد</span>
@@ -676,6 +680,16 @@ export default function CustomersPage() {
                             >
                               مفصل
                             </button>
+                            {canManageSpecialDiscounts && (
+                              <button
+                                type="button"
+                                className="df-btn df-btn-soft-primary df-btn-sm"
+                                onClick={() => setDiscountCustomer(c)}
+                                title="خصومات خاصة"
+                              >
+                                خصومات خاصة
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="df-btn df-btn-success df-btn-sm"
@@ -706,6 +720,13 @@ export default function CustomersPage() {
           </div>
         </div>
       </section>
+
+      {discountCustomer && (
+        <CustomerSpecialDiscountsModal
+          customer={discountCustomer}
+          onClose={() => setDiscountCustomer(null)}
+        />
+      )}
 
       {formModal.open && (
         <div className="df-overlay">

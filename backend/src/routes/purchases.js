@@ -1,7 +1,8 @@
 const express = require('express');
 const crypto = require('crypto');
 const pool = require('../config/db');
-const { authenticate, authorize, logAudit } = require('../middleware/auth');
+const { authenticate, authorizeAny, logAudit } = require('../middleware/auth');
+const { createSafeAudit, getUserId, parsePositiveInt, roundMoney } = require('../utils/routeHelpers');
 const {
   formatDateOnly,
   parseExpiryDate,
@@ -10,17 +11,7 @@ const {
 
 const router = express.Router();
 
-const getUserId = (req) =>
-  req.user?.id ?? req.user?.userId ?? req.user?.user_id ?? null;
-
-const safeAudit = async (userId, action, details) => {
-  if (typeof logAudit !== 'function' || !userId) return;
-  try {
-    await logAudit(userId, action, details);
-  } catch (err) {
-    console.error('AUDIT LOG ERROR:', err.message);
-  }
-};
+const safeAudit = createSafeAudit(logAudit, 'PURCHASES_AUDIT');
 
 const generatePurchaseNumber = () => {
   const now = new Date();
@@ -33,7 +24,7 @@ const generatePurchaseNumber = () => {
 };
 
 // جلب الموردين
-router.get('/suppliers', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM suppliers ORDER BY id DESC');
     res.json(result.rows);
@@ -44,7 +35,7 @@ router.get('/suppliers', authenticate, authorize('inventory.manage'), async (req
 });
 
 // إضافة مورد جديد
-router.post('/suppliers', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.post('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const { name, phone, address } = req.body || {};
   const userId = getUserId(req);
   if (!name?.trim()) return res.status(400).json({ message: 'اسم المورد مطلوب' });
@@ -63,7 +54,7 @@ router.post('/suppliers', authenticate, authorize('inventory.manage'), async (re
 });
 
 // جلب فواتير الشراء
-router.get('/invoices', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/invoices', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT pi.*, s.name AS supplier_name, u.full_name AS created_by
@@ -80,7 +71,7 @@ router.get('/invoices', authenticate, authorize('inventory.manage'), async (req,
 });
 
 // جلب أصناف فاتورة شراء محددة مع تواريخ الصلاحية
-router.get('/invoices/:id/items', authenticate, authorize('inventory.manage'), async (req, res) => {
+router.get('/invoices/:id/items', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const invoiceId = Number(req.params.id);
   if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
     return res.status(400).json({ message: 'معرّف الفاتورة غير صالح' });
@@ -113,8 +104,21 @@ router.get('/invoices/:id/items', authenticate, authorize('inventory.manage'), a
 });
 
 // إنشاء فاتورة شراء جديدة + تسجيل تشغيلة وتاريخ صلاحية لكل صنف ومزامنة المخزون تلقائياً
-router.post('/invoices', authenticate, authorize('inventory.manage'), async (req, res) => {
-  const { supplier_id, notes, items } = req.body || {};
+router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
+  const {
+    supplier_id,
+    notes,
+    items,
+    payment_method = 'cash',
+    paid_amount,
+    discount_rate = 0,
+    discount_value = 0,
+    discount_amount = 0,
+    extra_charge_name = '',
+    extra_charge_rate = 0,
+    extra_charge_value = 0,
+    extra_charge_amount = 0,
+  } = req.body || {};
   const userId = getUserId(req);
 
   if (!Array.isArray(items) || items.length === 0) {
@@ -197,12 +201,78 @@ router.post('/invoices', authenticate, authorize('inventory.manage'), async (req
       });
     }
 
+    const ALLOWED_METHODS = new Set(['cash', 'visa', 'instapay', 'wallet', 'credit', 'partial']);
+    const normalizedMethod = ALLOWED_METHODS.has(String(payment_method || '').toLowerCase())
+      ? String(payment_method).toLowerCase()
+      : 'cash';
+
+    const subtotal = Number(totalAmount.toFixed(2));
+    const safeDiscRate = Math.max(0, Number(discount_rate) || 0);
+    const safeDiscVal = Math.max(0, Number(discount_value) || 0);
+    const computedDisc = Math.min(subtotal, Number((safeDiscVal + (subtotal * safeDiscRate) / 100).toFixed(2)));
+    const finalDiscAmount = Number.isFinite(Number(discount_amount)) && Number(discount_amount) >= 0
+      ? Math.min(subtotal, Number(Number(discount_amount).toFixed(2)))
+      : computedDisc;
+
+    const baseAfterDiscount = Math.max(0, Number((subtotal - finalDiscAmount).toFixed(2)));
+    const safeExtraRate = Math.max(0, Number(extra_charge_rate) || 0);
+    const safeExtraVal = Math.max(0, Number(extra_charge_value) || 0);
+    const computedExtra = Number((safeExtraVal + (baseAfterDiscount * safeExtraRate) / 100).toFixed(2));
+    const finalExtraAmount = Number.isFinite(Number(extra_charge_amount)) && Number(extra_charge_amount) >= 0
+      ? Number(Number(extra_charge_amount).toFixed(2))
+      : computedExtra;
+    const finalExtraName = finalExtraAmount > 0 ? (String(extra_charge_name || '').trim().slice(0, 100) || 'إضافة') : '';
+
+    const netTotal = Math.max(0, Number((baseAfterDiscount + finalExtraAmount).toFixed(2)));
+
+    let effectivePaid = netTotal;
+    let remainingAmount = 0;
+    let paymentStatus = 'PAID';
+
+    if (normalizedMethod === 'credit') {
+      effectivePaid = 0;
+      remainingAmount = netTotal;
+      paymentStatus = netTotal > 0 ? 'UNPAID' : 'PAID';
+    } else if (normalizedMethod === 'partial') {
+      const parsedPaid = paid_amount === '' || paid_amount === null || paid_amount === undefined ? NaN : Number(paid_amount);
+      if (!Number.isFinite(parsedPaid) || parsedPaid <= 0 || parsedPaid >= netTotal) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'المبلغ المسدد جزئياً يجب أن يكون أكبر من صفر وأقل من الصافي' });
+      }
+      effectivePaid = Number(parsedPaid.toFixed(2));
+      remainingAmount = Number((netTotal - effectivePaid).toFixed(2));
+      paymentStatus = 'PARTIAL';
+    }
+
     const invoiceNumber = generatePurchaseNumber();
     const invRes = await client.query(
-      `INSERT INTO purchase_invoices (invoice_number, supplier_id, user_id, total_amount, notes)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO purchase_invoices (
+         invoice_number, supplier_id, user_id, subtotal,
+         discount_rate, discount_value, discount_amount,
+         extra_charge_name, extra_charge_rate, extra_charge_value, extra_charge_amount,
+         total_amount, payment_method, paid_amount, remaining_amount, payment_status, notes
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
        RETURNING *`,
-      [invoiceNumber, supplierId, userId, totalAmount, String(notes || '').trim()]
+      [
+        invoiceNumber,
+        supplierId,
+        userId,
+        subtotal,
+        safeDiscRate,
+        safeDiscVal,
+        finalDiscAmount,
+        finalExtraName,
+        safeExtraRate,
+        safeExtraVal,
+        finalExtraAmount,
+        netTotal,
+        normalizedMethod,
+        effectivePaid,
+        remainingAmount,
+        paymentStatus,
+        String(notes || '').trim(),
+      ]
     );
     const purchaseId = invRes.rows[0].id;
     const createdBatches = [];

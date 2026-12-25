@@ -627,8 +627,6 @@ export default function PurchasesPage() {
       setBarcodeTerm('');
       await loadData();
 
-await loadData();
-
       if (shouldPrint) {
         const receiptInvoice = {
           ...(data?.invoice || {}),

@@ -21,44 +21,7 @@ import {
 import { printHtmlSilently } from '../utils/print';
 import { useAlert } from '../hooks/useAlert';
 import { AlertBanner, PageHeader, StatCard } from '../components/ui';
-
-/* --------------------------------------------------------------------------
-   1. تنسيقات خاصة بشاشة مرتجع المشتريات فقط
-      (الأزرار، اللوحات، البطاقات، الجداول، الشارات، والتنبيهات من daftra.css)
-   -------------------------------------------------------------------------- */
-const PRET_STYLES = `
-.df-pret-search {
-  width: 280px;
-  max-width: 100%;
-  flex: none;
-}
-.df-pret-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--df-border-light);
-}
-.df-pret-total-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-}
-.df-pret-total-val {
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--df-danger);
-}
-.df-pret-item-line {
-  font-size: 11.5px;
-  color: #334155;
-  line-height: 1.55;
-}
-`;
+import '../styles/purchaseReturns.css';
 
 /* --------------------------------------------------------------------------
    2. دوال مساعدة صغيرة وواضحة
@@ -714,8 +677,6 @@ export default function PurchaseReturnsPage() {
 
   return (
     <div className="df-page">
-      <style>{PRET_STYLES}</style>
-
       {/* الشريط العلوي */}
       <PageHeader
         title="مرتجعات المشتريات للموردين"

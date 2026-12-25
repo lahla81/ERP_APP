@@ -1,18 +1,10 @@
-/**
- * أدوات مشتركة لتسجيل حركات المخزون وتنسيق ملاحظات التشغيلات
- * المسار: backend/src/utils/stock.js
- */
-
 const { formatDateOnly } = require('./batches');
 
-/**
- * تنسيق قائمة التشغيلات المخصومة أو المضافة في نص عربي واضح لسجل الحركات
- * مثال: "تشغيلة #12 (×3 / صلاحية: 2026-12-30)، تشغيلة #15 (×1)"
- */
 const formatBatchAllocationsNote = (allocations = []) => {
   if (!Array.isArray(allocations) || allocations.length === 0) return '';
 
   return allocations
+    .filter((alloc) => alloc && (alloc.batch_id !== undefined || alloc.id !== undefined))
     .map((alloc) => {
       const batchId = alloc.batch_id ?? alloc.id;
       const qty = alloc.quantity ?? alloc.remaining_qty ?? 0;
@@ -23,9 +15,6 @@ const formatBatchAllocationsNote = (allocations = []) => {
     .join('، ');
 };
 
-/**
- * إدراج سجل حركة في جدول stock_movements داخل Transaction قائمة
- */
 const recordStockMovement = async (
   client,
   { productId, changeQty, movementType, referenceId = null, notes = '', userId = null }

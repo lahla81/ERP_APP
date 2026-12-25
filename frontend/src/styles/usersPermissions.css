@@ -1,0 +1,93 @@
+.df-perm-layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .df-perm-layout { grid-template-columns: 1fr; }
+}
+.df-perm-user-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  background: var(--df-bg-surface);
+  font-family: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.df-perm-user-item + .df-perm-user-item {
+  margin-top: 6px;
+}
+.df-perm-user-item.active {
+  border-color: var(--df-primary);
+  background: var(--df-primary-soft);
+}
+.df-perm-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 760px) {
+  .df-perm-groups { grid-template-columns: 1fr; }
+}
+.df-perm-group-card {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-md);
+  background: #f8fafc;
+  padding: 10px 12px;
+}
+.df-perm-group-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--df-navy);
+}
+.df-perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--df-border-light);
+  font-size: 12.5px;
+}
+.df-perm-row:first-of-type {
+  border-top: 0;
+}
+.df-perm-controls {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.df-perm-btn {
+  border: 1px solid var(--df-border);
+  background: #ffffff;
+  color: #334155;
+  border-radius: var(--df-radius-sm);
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+.df-perm-btn.is-allow.active {
+  background: var(--df-success);
+  border-color: var(--df-success);
+  color: #ffffff;
+}
+.df-perm-btn.is-deny.active {
+  background: var(--df-danger);
+  border-color: var(--df-danger);
+  color: #ffffff;
+}
+.df-perm-btn.is-default.active {
+  background: var(--df-navy);
+  border-color: var(--df-navy);
+  color: #ffffff;
+}

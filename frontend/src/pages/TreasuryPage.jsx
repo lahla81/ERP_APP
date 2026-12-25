@@ -22,7 +22,6 @@ import DateRangePresetSelect, {
 } from '../components/DateRangePresetSelect';
 import '../styles/treasury.css';
 
-const PAYMENT_METHODS = ['درج النقدية', 'فيزا', 'انستاباي', 'محفظة'];
 const MOVEMENTS_LIMIT = 500;
 
 const EMPTY_EDIT_FORM = {
@@ -122,11 +121,7 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
   const loadAccounts = useCallback(async () => {
     try {
       const data = await api.get('/treasury/accounts');
-      const raw = toList(data);
-      const ordered = PAYMENT_METHODS.map((name) =>
-        raw.find((account) => account.name === name)
-      ).filter(Boolean);
-      const list = ordered.length ? ordered : raw;
+      const list = toList(data);
 
       setAccounts(list);
       setSelectedAccountId((prev) => {
@@ -338,7 +333,7 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
     setEditingVoucher(row);
     setEditForm({
       amount: String(row.amount ?? ''),
-      treasury_id: String(selectedAccountId || ''),
+      treasury_id: String(row.treasury_id ?? selectedAccountId ?? ''),
       notes: row.notes || '',
       voucher_datetime: toDatetimeLocal(row.voucher_datetime || row.created_at),
     });

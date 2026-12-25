@@ -1,0 +1,40 @@
+.df-set-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.df-set-tab {
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-surface);
+  color: var(--df-navy);
+  border-radius: var(--df-radius-md);
+  padding: 8px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.df-set-tab.active {
+  background: var(--df-navy);
+  color: #ffffff;
+  border-color: var(--df-navy);
+}
+.df-set-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .df-set-grid { grid-template-columns: 1fr; }
+}
+.df-set-add-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 0.8fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 14px;
+}
+@media (max-width: 680px) {
+  .df-set-add-row { grid-template-columns: 1fr; }
+}
