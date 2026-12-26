@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, clearAuthSession, UNAUTHORIZED_EVENT } from './api/client';
-import { formatDateTime } from './utils/format';
+import { useCompany } from './context/CompanyContext';
 import ProductsPage from './pages/ProductsPage';
 import PurchasesPage from './pages/PurchasesPage';
 import ReplenishmentPage from './pages/ReplenishmentPage';
@@ -44,10 +44,7 @@ import TreasuryPage from './pages/TreasuryPage';
 import SuppliersPage from './pages/SuppliersPage';
 import SettingsPage from './pages/SettingsPage';
 import UsersPermissionsPage from './pages/UsersPermissionsPage';
-/* --------------------------------------------------------------------------
-   1. تنسيقات خاصة بالقائمة الجانبية وشاشات الانتظار فقط
-      (باقي الأزرار والجداول والبطاقات والتنبيهات تأتي من styles/daftra.css)
-   -------------------------------------------------------------------------- */
+
 const SIDEBAR_STYLES = `
 .df-stub-card { max-width: 780px; }
 .df-stub-list {
@@ -80,9 +77,6 @@ const SIDEBAR_STYLES = `
 }
 `;
 
-/* --------------------------------------------------------------------------
-   2. تعريف الشاشات المبدئية (المفاتيح التي ستُبرمَج تباعاً)
-   -------------------------------------------------------------------------- */
 const PLACEHOLDER_MODULES = {
   'new-order': {
     title: 'طلبية جديدة',
@@ -95,19 +89,6 @@ const PLACEHOLDER_MODULES = {
       'متابعة حالة الطلبية وتحويلها مباشرة إلى فاتورة بيع أو فاتورة شراء',
     ],
   },
-  'sales-return-new': {
-    title: 'مرتجع بيع',
-    subtitle: 'إنشاء فاتورة مرتجع بيع جديدة واسترداد الأصناف للمخزون وحساب العميل',
-    category: 'ابدأ فاتورة',
-    Icon: Undo2,
-    points: [
-      'اختيار فاتورة بيع سابقة أو إضافة الأصناف المرتجعة مباشرة',
-      'إرجاع الكميات تلقائياً للمخزون وتسجيل الحركة في كارت الصنف',
-      'تحديد طريقة الرد (نقدي / فيزا / إنستاباي / خصم من حساب العميل)',
-    ],
-    shortcut: { tab: 'pos', label: 'الانتقال مؤقتاً إلى فاتورة بيع (للمرتجع السريع)' },
-  },
-
   'sales-invoices': {
     title: 'فواتير البيع',
     subtitle: 'عرض والبحث في فواتير البيع المسجلة خلال مدة محددة (من / إلى)',
@@ -291,9 +272,6 @@ const PLACEHOLDER_MODULES = {
   },
 };
 
-/* --------------------------------------------------------------------------
-   3. دوال ومكوّنات صغيرة قابلة لإعادة الاستخدام
-   -------------------------------------------------------------------------- */
 const readSavedUser = () => {
   try {
     const saved = localStorage.getItem('user');
@@ -304,7 +282,6 @@ const readSavedUser = () => {
   }
 };
 
-// تحديد الشاشة الافتراضية التي يبدأ بها المستخدم بعد تسجيل الدخول حسب صلاحياته
 const getDefaultTab = (userObj) => {
   const perms = Array.isArray(userObj?.permissions) ? userObj.permissions : [];
   if (perms.includes('pos.sell')) return 'pos';
@@ -383,16 +360,12 @@ function PlaceholderScreen({ info, onOpenTab }) {
   );
 }
 
-/* --------------------------------------------------------------------------
-   4. المكوّن الرئيسي للتطبيق
-   -------------------------------------------------------------------------- */
 function App() {
+  const { refreshCompany } = useCompany();
   const [token, setToken] = useState(() => localStorage.getItem('token') || '');
   const [user, setUser] = useState(() => readSavedUser());
-
   const [activeTab, setActiveTab] = useState(() => getDefaultTab(readSavedUser()));
 
-  // حالة فتح وطيّ القوائم الفرعية في الشريط الجانبي
   const [expandedGroups, setExpandedGroups] = useState({
     settings: false,
     newInvoice: true,
@@ -401,32 +374,19 @@ function App() {
     reports: false,
   });
 
-  // حالة نموذج تسجيل الدخول
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
-
-  // حالة شاشة إدارة المستخدمين
-  const [usersList, setUsersList] = useState([]);
-  const [roles, setRoles] = useState([]);
-  const [logs, setLogs] = useState([]);
-  const [adminAlert, setAdminAlert] = useState({ type: '', text: '' });
-  const [newUser, setNewUser] = useState({ full_name: '', username: '', password: '', role_id: '' });
 
   const handleLogout = useCallback((message = '') => {
     clearAuthSession();
     setToken('');
     setUser(null);
     setActiveTab('pos');
-    setUsersList([]);
-    setRoles([]);
-    setLogs([]);
-    setAdminAlert({ type: '', text: '' });
     setLoginError(message);
   }, []);
 
-  // تسجيل الخروج تلقائياً عند انتهاء صلاحية الجلسة (HTTP 401) من أي صفحة بالنظام
   useEffect(() => {
     const onUnauthorized = (event) => {
       handleLogout(event.detail?.message || 'انتهت جلسة تسجيل الدخول، يرجى تسجيل الدخول مرة أخرى');
@@ -434,6 +394,12 @@ function App() {
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, [handleLogout]);
+
+  useEffect(() => {
+    if (token) {
+      refreshCompany();
+    }
+  }, [token, refreshCompany]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -459,66 +425,6 @@ function App() {
     }
   };
 
-  const loadAdminData = useCallback(async () => {
-    setAdminAlert({ type: '', text: '' });
-    try {
-      const [usersData, rolesData, logsData] = await Promise.all([
-        api.get('/users'),
-        api.get('/users/roles'),
-        api.get('/users/audit-logs'),
-      ]);
-
-      const safeRoles = Array.isArray(rolesData) ? rolesData : [];
-      setUsersList(Array.isArray(usersData) ? usersData : []);
-      setRoles(safeRoles);
-      setLogs(Array.isArray(logsData) ? logsData : []);
-      setNewUser((prev) =>
-        prev.role_id || safeRoles.length === 0
-          ? prev
-          : { ...prev, role_id: safeRoles[1]?.id ?? safeRoles[0]?.id ?? '' }
-      );
-    } catch (err) {
-      if (err.status !== 401) {
-        setAdminAlert({
-          type: 'error',
-          text: err.message || 'تعذر تحميل بيانات المستخدمين وسجل الحركات',
-        });
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    const perms = Array.isArray(user?.permissions) ? user.permissions : [];
-    if (token && activeTab === 'users' && perms.includes('users.manage')) {
-      loadAdminData();
-    }
-  }, [token, activeTab, user, loadAdminData]);
-
-  const handleCreateUser = async (e) => {
-    e.preventDefault();
-    setAdminAlert({ type: '', text: '' });
-    try {
-      await api.post('/users', {
-        ...newUser,
-        full_name: newUser.full_name.trim(),
-        username: newUser.username.trim(),
-      });
-      setAdminAlert({ type: 'success', text: 'تم إنشاء المستخدم بنجاح' });
-      setNewUser({
-        full_name: '',
-        username: '',
-        password: '',
-        role_id: roles[1]?.id ?? roles[0]?.id ?? '',
-      });
-      loadAdminData();
-    } catch (err) {
-      if (err.status !== 401) {
-        setAdminAlert({ type: 'error', text: err.message || 'تعذر إنشاء المستخدم' });
-      }
-    }
-  };
-
-  // شاشة تسجيل الدخول
   if (!token || !user) {
     return (
       <div
@@ -563,7 +469,6 @@ function App() {
     );
   }
 
- // الصلاحيات
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const canManageInventory = permissions.includes('inventory.manage');
   const canCreatePurchases = canManageInventory || permissions.includes('purchases.create');
@@ -574,19 +479,11 @@ function App() {
     canManageUsers || permissions.includes('treasury.edit_datetime');
   const canManageFinance = canManageUsers || canManageInventory || canManageTreasury;
 
-  // 1. الإعدادات (أول تاب في الشريط الجانبي — وبداخله بيانات الشركة)
-  const settingsItems = [
-    { id: 'company-settings', label: 'بيانات الشركة', Icon: Building2, visible: canManageUsers },
-  ].filter((item) => item.visible);
-
-  // 2. ابدأ فاتورة
   const newInvoiceItems = [
     { id: 'pos', label: 'فاتورة بيع', Icon: ShoppingCart, visible: canSellPos },
     { id: 'purchases', label: 'فاتورة شراء', Icon: ShoppingBag, visible: canCreatePurchases },
     { id: 'cash-out', label: 'صرف مبلغ', Icon: ArrowUpCircle, visible: canManageFinance },
     { id: 'cash-in', label: 'توريد مبلغ', Icon: ArrowDownCircle, visible: canManageFinance },
-    { id: 'sales-return-new', label: 'مرتجع بيع', Icon: Undo2, visible: canSellPos },
-    { id: 'purchase-returns', label: 'مرتجع شراء', Icon: RotateCcw, visible: canManageInventory },
     {
       id: 'new-order',
       label: 'طلبية جديدة',
@@ -595,7 +492,6 @@ function App() {
     },
   ].filter((item) => item.visible);
 
-  // 3. عرض الفواتير (خلال مدة من / إلى)
   const viewInvoicesItems = [
     { id: 'sales-invoices', label: 'فواتير البيع', Icon: Receipt, visible: canSellPos },
     { id: 'purchase-invoices', label: 'فواتير الشراء', Icon: FileText, visible: canManageInventory },
@@ -611,7 +507,6 @@ function App() {
     },
   ].filter((item) => item.visible);
 
-  // 4. المخزون والأصناف
   const inventoryItems = [
     { id: 'products', label: 'إدارة الأصناف', Icon: Package, visible: canManageInventory },
     { id: 'stock-adjustment', label: 'تسوية مخزون', Icon: SlidersHorizontal, visible: canManageInventory },
@@ -620,7 +515,6 @@ function App() {
     { id: 'inventory-report', label: 'فواتير الجرد', Icon: ClipboardCheck, visible: canManageInventory },
   ].filter((item) => item.visible);
 
-  // 5. التقارير (بدون تقرير الجرد — وإضافة الميزانية، قائمة الدخل، المبيعات، المشتريات)
   const reportItems = [
     { id: 'balance-sheet', label: 'الميزانية', Icon: Scale, visible: canManageFinance },
     { id: 'income-statement', label: 'قائمة الدخل', Icon: LineChart, visible: canManageFinance },
@@ -636,9 +530,7 @@ function App() {
 
   const openTab = (tabId) => {
     setActiveTab(tabId);
-    if (settingsItems.some((item) => item.id === tabId)) {
-      setExpandedGroups((prev) => ({ ...prev, settings: true }));
-    } else if (newInvoiceItems.some((item) => item.id === tabId)) {
+    if (newInvoiceItems.some((item) => item.id === tabId)) {
       setExpandedGroups((prev) => ({ ...prev, newInvoice: true }));
     } else if (viewInvoicesItems.some((item) => item.id === tabId)) {
       setExpandedGroups((prev) => ({ ...prev, viewInvoices: true }));
@@ -658,7 +550,6 @@ function App() {
       <aside className="sidebar">
         <div className="sidebar-brand">ERP System</div>
         <nav className="sidebar-menu">
-          {/* 1. بيانات الشركة (أول تاب مستقل في الأعلى) */}
           {canManageUsers && (
             <button
               type="button"
@@ -669,7 +560,6 @@ function App() {
             </button>
           )}
 
-          {/* 2. النقدية والخزائن */}
           {canManageFinance && (
             <button
               type="button"
@@ -680,7 +570,6 @@ function App() {
             </button>
           )}
 
-          {/* 3. ابدأ فاتورة */}
           <SidebarGroup
             label="ابدأ فاتورة"
             Icon={Banknote}
@@ -691,7 +580,6 @@ function App() {
             onSelect={openTab}
           />
 
-          {/* 4. عرض الفواتير */}
           <SidebarGroup
             label="عرض الفواتير"
             Icon={FileText}
@@ -702,7 +590,6 @@ function App() {
             onSelect={openTab}
           />
 
-          {/* 5. المخزون والأصناف */}
           <SidebarGroup
             label="المخزون والأصناف"
             Icon={Package}
@@ -713,7 +600,6 @@ function App() {
             onSelect={openTab}
           />
 
-          {/* 6. الموردين */}
           {canManageInventory && (
             <button
               type="button"
@@ -724,7 +610,6 @@ function App() {
             </button>
           )}
 
-          {/* 7. حسابات العملاء */}
           {canManageFinance && (
             <button
               type="button"
@@ -735,7 +620,6 @@ function App() {
             </button>
           )}
 
-          {/* 8. التقارير */}
           <SidebarGroup
             label="التقارير"
             Icon={BarChart3}
@@ -746,7 +630,6 @@ function App() {
             onSelect={openTab}
           />
 
-          {/* 9. المستخدمين والصلاحيات + الإعدادات (أسفل الشريط الجانبي) */}
           {canManageUsers && (
             <>
               <div className="df-nav-divider">الإدارة</div>
@@ -781,18 +664,18 @@ function App() {
         </header>
 
         <main className="content">
-          {activeTab === 'pos' && canSellPos && <PosPage token={token} user={user} />}
-          {activeTab === 'products' && canManageInventory && <ProductsPage token={token} />}
-          {activeTab === 'replenishment' && canManageInventory && <ReplenishmentPage token={token} />}
-          {activeTab === 'purchases' && canCreatePurchases && <PurchasesPage token={token} />}
-          {activeTab === 'purchase-returns' && canManageInventory && <PurchaseReturnsPage token={token} />}
-          {activeTab === 'company-settings' && canManageUsers && <CompanySettingsPage token={token} />}
-          {activeTab === 'customers' && canManageFinance && <CustomersPage token={token} user={user} />}
+          {activeTab === 'pos' && canSellPos && <PosPage user={user} />}
+          {activeTab === 'products' && canManageInventory && <ProductsPage />}
+          {activeTab === 'replenishment' && canManageInventory && <ReplenishmentPage />}
+          {activeTab === 'purchases' && canCreatePurchases && <PurchasesPage />}
+          {activeTab === 'purchase-returns' && canManageInventory && <PurchaseReturnsPage />}
+          {activeTab === 'company-settings' && canManageUsers && <CompanySettingsPage />}
+          {activeTab === 'customers' && canManageFinance && <CustomersPage user={user} />}
           {activeTab === 'settings' && canManageUsers && <SettingsPage />}
           {activePlaceholder && activeTab !== 'settings' && (
             <PlaceholderScreen info={activePlaceholder} onOpenTab={openTab} />
           )}
-         {activeTab === 'users' && canManageUsers && <UsersPermissionsPage />}
+          {activeTab === 'users' && canManageUsers && <UsersPermissionsPage />}
           {activeTab === 'cash-out' && canManageFinance && (
             <PaymentVoucherPage canEditDatetime={canEditTreasuryDatetime} />
           )}

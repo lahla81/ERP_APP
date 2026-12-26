@@ -4,6 +4,8 @@ const pool = require('../config/db');
 const { authenticate, authorizeAny, logAudit } = require('../middleware/auth');
 const { formatDateOnly, deductFromOldestBatches } = require('../utils/batches');
 const { createSafeAudit, getUserId, parsePositiveInt, roundMoney } = require('../utils/routeHelpers');
+const { applyTreasuryMovement } = require('../utils/treasuryLedger');
+const { calcWeightedAvgOnPurchaseReturn } = require('../utils/costing');
 
 const router = express.Router();
 const safeAudit = createSafeAudit(logAudit, 'PURCHASE_RETURNS_AUDIT');
@@ -34,7 +36,7 @@ router.get('/', ...guard, async (req, res) => {
 });
 
 router.post('/', ...guard, async (req, res) => {
-  const { supplier_id, reason = '', items = [] } = req.body || {};
+  const { supplier_id, reason = '', items = [], treasury_id = null, refund_to_treasury = false } = req.body || {};
   const supplierId = parsePositiveInt(supplier_id);
   const cleanReason = String(reason || '').trim();
   const userId = getUserId(req);
@@ -73,7 +75,16 @@ router.post('/', ...guard, async (req, res) => {
 
       const subtotal = roundMoney(cost * qty);
       totalAmount = roundMoney(totalAmount + subtotal);
-      validatedItems.push({ product_id: prod.id, product_name: prod.name, quantity: qty, unit_cost: roundMoney(cost), subtotal, batch_id: batchId });
+      validatedItems.push({
+        product_id: prod.id,
+        product_name: prod.name,
+        prev_stock_qty: Number(prod.stock_qty || 0),
+        prev_cost_price: Number(prod.cost_price || 0),
+        quantity: qty,
+        unit_cost: roundMoney(cost),
+        subtotal,
+        batch_id: batchId,
+      });
     }
 
     const returnNumber = generateReturnNumber();
@@ -86,11 +97,32 @@ router.post('/', ...guard, async (req, res) => {
     for (const vi of validatedItems) {
       await client.query('INSERT INTO purchase_return_items (return_id, product_id, product_name, quantity, unit_cost, subtotal) VALUES ($1,$2,$3,$4,$5,$6)', [ret.id, vi.product_id, vi.product_name, vi.quantity, vi.unit_cost, vi.subtotal]);
       const { allocations } = await deductFromOldestBatches(client, vi.product_id, vi.quantity, vi.batch_id);
+      const nextAvgCost = calcWeightedAvgOnPurchaseReturn(
+        vi.prev_stock_qty,
+        vi.prev_cost_price,
+        vi.quantity,
+        vi.unit_cost
+      );
+      await client.query('UPDATE products SET cost_price = $1 WHERE id = $2', [nextAvgCost, vi.product_id]);
       const batchNote = allocations.map((a) => `تشغيلة #${a.batch_id} (×${a.quantity}${formatDateOnly(a.expiry_date) ? ` / صلاحية: ${formatDateOnly(a.expiry_date)}` : ''})`).join('، ');
       await client.query(
         "INSERT INTO stock_movements (product_id, change_qty, movement_type, reference_id, notes, user_id) VALUES ($1,$2,'PURCHASE_RETURN',$3,$4,$5)",
         [vi.product_id, -vi.quantity, ret.id, `مرتجع مشتريات ${returnNumber}${cleanReason ? ` - ${cleanReason}` : ''} | ${batchNote}`, userId]
       );
+    }
+
+    if (refund_to_treasury && totalAmount > 0) {
+      await applyTreasuryMovement(client, {
+        voucherType: 'in',
+        amount: totalAmount,
+        treasuryId: treasury_id,
+        paymentMethod: 'cash',
+        partyType: 'supplier',
+        partyId: supplierId,
+        notes: `استرداد مرتجع مشتريات ${returnNumber}`,
+        userId,
+        enforceSufficientBalance: false,
+      });
     }
 
     await client.query('COMMIT');

@@ -210,6 +210,7 @@ export function InvoiceCommandBar({
   getProductPrice,
   getProductStock,
   onPickProduct,
+  onQuickAdd = null,
   onSearchSubmit,
   onRefresh,
   loading = false,
@@ -269,8 +270,28 @@ export function InvoiceCommandBar({
             {!disabled && showDropdown && searchTerm.trim() && (
               <div className="df-inv-dropdown" role="listbox">
                 {dropdownProducts.length === 0 ? (
-                  <div style={{ padding: '10px 12px', fontSize: 12, color: '#64748b' }}>
-                    لا توجد أصناف مطابقة لـ &ldquo;{searchTerm.trim()}&rdquo;
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      fontSize: 12,
+                      color: '#64748b',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span>لا توجد أصناف مطابقة لـ &ldquo;{searchTerm.trim()}&rdquo;</span>
+                    {onQuickAdd && (
+                      <button
+                        type="button"
+                        className="df-btn df-btn-soft-primary df-btn-sm"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onQuickAdd(searchTerm.trim())}
+                      >
+                        <Plus size={13} /> إضافة سريعة
+                      </button>
+                    )}
                   </div>
                 ) : (
                   dropdownProducts.slice(0, 8).map((product) => {

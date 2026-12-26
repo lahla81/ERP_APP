@@ -50,6 +50,13 @@ export default function SuppliersPage() {
     vouchers: [],
   });
 
+  const [invoiceModal, setInvoiceModal] = useState({
+    open: false,
+    loading: false,
+    invoice: null,
+    items: [],
+  });
+
   const showAlert = useCallback((type, text) => {
     setMessage({ type, text });
     if (type === 'error') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -144,6 +151,7 @@ export default function SuppliersPage() {
   };
 
   const openStatement = async (sup) => {
+    setInvoiceModal({ open: false, loading: false, invoice: null, items: [] });
     setStatementState({
       open: true,
       loading: true,
@@ -166,6 +174,28 @@ export default function SuppliersPage() {
       setStatementState((p) => ({ ...p, loading: false }));
       if (err?.status !== 401) showAlert('error', err?.message || 'تعذر جلب كشف الحساب');
     }
+  };
+
+  const handleOpenInvoiceModal = async (inv) => {
+    setInvoiceModal({ open: true, loading: true, invoice: inv, items: [] });
+    try {
+      const items = await api.get(`/purchases/invoices/${inv.id}/items`);
+      setInvoiceModal({
+        open: true,
+        loading: false,
+        invoice: inv,
+        items: Array.isArray(items) ? items : [],
+      });
+    } catch (err) {
+      setInvoiceModal((prev) => ({ ...prev, loading: false }));
+      if (err?.status !== 401) {
+        showAlert('error', err?.message || 'تعذر جلب أصناف الفاتورة');
+      }
+    }
+  };
+
+  const closeInvoiceModal = () => {
+    setInvoiceModal({ open: false, loading: false, invoice: null, items: [] });
   };
 
   return (
@@ -462,7 +492,7 @@ export default function SuppliersPage() {
                 </div>
               ) : (
                 <>
-                  <h4>فواتير الشراء ({statementState.invoices.length})</h4>
+                  <h4 style={{ margin: 0 }}>فواتير الشراء ({statementState.invoices.length})</h4>
                   {statementState.invoices.length === 0 ? (
                     <div className="df-empty">لا توجد فواتير شراء مسجلة.</div>
                   ) : (
@@ -472,15 +502,24 @@ export default function SuppliersPage() {
                           <span>
                             <strong>{inv.invoice_number}</strong> • {formatDateTime(inv.created_at)}
                           </span>
-                          <span>
-                            الإجمالي: <strong>{formatMoney(inv.total_amount, activeCurrency)}</strong>
-                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                            <span>
+                              الإجمالي: <strong>{formatMoney(inv.total_amount, activeCurrency)}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              className="df-btn df-btn-soft-primary df-btn-sm"
+                              onClick={() => handleOpenInvoiceModal(inv)}
+                            >
+                              <FileText size={13} /> عرض الفاتورة
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))
                   )}
 
-                  <h4 style={{ marginTop: 14 }}>مرتجعات المشتريات ({statementState.returns.length})</h4>
+                  <h4 style={{ margin: '10px 0 0' }}>مرتجعات المشتريات ({statementState.returns.length})</h4>
                   {statementState.returns.length === 0 ? (
                     <div className="df-empty">لا توجد مرتجعات مسجلة.</div>
                   ) : (
@@ -498,7 +537,7 @@ export default function SuppliersPage() {
                     ))
                   )}
 
-                  <h4 style={{ marginTop: 14 }}>سندات الخزينة ({statementState.vouchers.length})</h4>
+                  <h4 style={{ margin: '10px 0 0' }}>سندات الخزينة ({statementState.vouchers.length})</h4>
                   {statementState.vouchers.length === 0 ? (
                     <div className="df-empty">لا توجد سندات مسجلة.</div>
                   ) : (
@@ -525,6 +564,97 @@ export default function SuppliersPage() {
                 className="df-btn"
                 onClick={() => setStatementState((p) => ({ ...p, open: false }))}
               >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {invoiceModal.open && (
+        <div
+          className="df-overlay"
+          style={{ zIndex: 1200 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeInvoiceModal();
+          }}
+        >
+          <div className="df-modal df-modal-lg">
+            <div className="df-panel-header">
+              <h3 className="df-panel-title">
+                <FileText size={16} color="#38bdf8" />
+                تفاصيل فاتورة الشراء {invoiceModal.invoice?.invoice_number || ''}
+              </h3>
+              <button type="button" className="df-modal-close" onClick={closeInvoiceModal}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="df-modal-body" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
+              {invoiceModal.loading ? (
+                <div className="df-empty">
+                  <RefreshCw size={20} className="df-spin" />
+                </div>
+              ) : (
+                <>
+                  <div className="df-sup-card">
+                    <div className="df-sup-card-head df-num">
+                      <span>
+                        المورد: <strong>{statementState.supplier?.name || '—'}</strong>
+                      </span>
+                      <span>
+                        التاريخ: <strong>{formatDateTime(invoiceModal.invoice?.created_at)}</strong>
+                      </span>
+                      <span>
+                        الإجمالي: <strong>{formatMoney(invoiceModal.invoice?.total_amount, activeCurrency)}</strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="df-table-wrap">
+                    <table className="df-table df-table-light df-num">
+                      <thead>
+                        <tr>
+                          <th>الصنف</th>
+                          <th className="df-text-center">الكمية</th>
+                          <th className="df-text-center">سعر الوحدة</th>
+                          <th className="df-text-center">الصلاحية</th>
+                          <th className="df-text-left">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {invoiceModal.items.length === 0 ? (
+                          <tr>
+                            <td colSpan="5" className="df-empty">
+                              لا توجد أصناف مسجلة لهذه الفاتورة.
+                            </td>
+                          </tr>
+                        ) : (
+                          invoiceModal.items.map((item) => (
+                            <tr key={item.id}>
+                              <td>
+                                <strong>{item.product_name || `#${item.product_id}`}</strong>
+                              </td>
+                              <td className="df-text-center">{item.quantity}</td>
+                              <td className="df-text-center">
+                                {formatMoney(item.unit_cost, activeCurrency)}
+                              </td>
+                              <td className="df-text-center">{item.expiry_date || '—'}</td>
+                              <td className="df-text-left">
+                                {formatMoney(item.subtotal, activeCurrency)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="df-modal-footer">
+              <button type="button" className="df-btn" onClick={closeInvoiceModal}>
                 إغلاق
               </button>
             </div>

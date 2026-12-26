@@ -181,7 +181,7 @@ export default function UsersPermissionsPage() {
         full_name: '',
         username: '',
         password: '',
-        role_id: String(roles[1]?.id ?? roles[0]?.id ?? ''),
+        role_id: String(roles.find((r) => r.name !== 'admin')?.id ?? roles[0]?.id ?? ''),
       });
       await loadAdminData();
       if (res?.user?.id) setSelectedUserId(res.user.id);
@@ -234,22 +234,32 @@ export default function UsersPermissionsPage() {
       role_id: Number(nextRoleId),
     });
 
-    // تفريغ الاستثناءات الفردية في قاعدة البيانات لتعود جميع الصلاحيات إلى افتراضي الدور الجديد
-    await api.put(`/users/${selectedUserId}/permissions`, { overrides: [] });
+    let clearedOverrides = true;
+    try {
+      await api.put(`/users/${selectedUserId}/permissions`, { overrides: [] });
+    } catch (overrideErr) {
+      clearedOverrides = false;
+      if (overrideErr?.status !== 401) {
+        setAlert({
+          type: 'warning',
+          text: `${res?.message || 'تم تحديث دور المستخدم'}، لكن تعذر تفريغ الاستثناءات الفردية تلقائياً: ${overrideErr?.message || ''}`,
+        });
+      }
+    }
 
-    // تحويل جميع الاختيارات أسفل اللوحة إلى "افتراضي" فوراً
-    setPermsList((prev) =>
-      prev.map((p) => ({
-        ...p,
-        user_override: null,
-        effective_allowed: Boolean(p.role_default),
-      }))
-    );
-
-    setAlert({
-      type: 'success',
-      text: `${res?.message || 'تم تحديث دور المستخدم بنجاح'} وتمت إعادة جميع الصلاحيات إلى الافتراضي`,
-    });
+    if (clearedOverrides) {
+      setPermsList((prev) =>
+        prev.map((p) => ({
+          ...p,
+          user_override: null,
+          effective_allowed: Boolean(p.role_default),
+        }))
+      );
+      setAlert({
+        type: 'success',
+        text: `${res?.message || 'تم تحديث دور المستخدم بنجاح'} وتمت إعادة جميع الصلاحيات إلى الافتراضي`,
+      });
+    }
 
     await loadAdminData();
     await loadUserPermissions(selectedUserId);

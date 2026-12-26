@@ -8,6 +8,7 @@ const {
   parseExpiryDate,
   addPurchaseBatch,
 } = require('../utils/batches');
+const { calcWeightedAvgOnBuy } = require('../utils/costing');
 
 const router = express.Router();
 
@@ -23,7 +24,6 @@ const generatePurchaseNumber = () => {
   return `PUR-${datePart}-${Date.now().toString().slice(-4)}${crypto.randomInt(1000, 9999)}`;
 };
 
-// جلب الموردين
 router.get('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM suppliers ORDER BY id DESC');
@@ -34,7 +34,6 @@ router.get('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purcha
   }
 });
 
-// إضافة مورد جديد
 router.post('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const { name, phone, address } = req.body || {};
   const userId = getUserId(req);
@@ -53,7 +52,6 @@ router.post('/suppliers', authenticate, authorizeAny(['inventory.manage', 'purch
   }
 });
 
-// جلب فواتير الشراء
 router.get('/invoices', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const result = await pool.query(
@@ -70,7 +68,6 @@ router.get('/invoices', authenticate, authorizeAny(['inventory.manage', 'purchas
   }
 });
 
-// جلب أصناف فاتورة شراء محددة مع تواريخ الصلاحية
 router.get('/invoices/:id/items', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const invoiceId = Number(req.params.id);
   if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
@@ -103,10 +100,10 @@ router.get('/invoices/:id/items', authenticate, authorizeAny(['inventory.manage'
   }
 });
 
-// إنشاء فاتورة شراء جديدة + تسجيل تشغيلة وتاريخ صلاحية لكل صنف ومزامنة المخزون تلقائياً
 router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   const {
     supplier_id,
+    treasury_id,
     notes,
     items,
     payment_method = 'cash',
@@ -173,7 +170,7 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
       }
 
       const prodRes = await client.query(
-        'SELECT id, name FROM products WHERE id = $1 FOR UPDATE',
+        'SELECT id, name, stock_qty, cost_price FROM products WHERE id = $1 FOR UPDATE',
         [productId]
       );
       if (prodRes.rows.length === 0) {
@@ -182,9 +179,6 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
       }
 
       const expiryDate = parseExpiryDate(item?.expiry_date);
-      // لإلزام إدخال تاريخ انتهاء الصلاحية لكل صنف، فعّل السطر التالي:
-      // if (!expiryDate) { await client.query('ROLLBACK'); return res.status(400).json({ message: `يرجى تحديد تاريخ انتهاء الصلاحية للصنف "${prodRes.rows[0].name}"` }); }
-
       const batchCode = String(item?.batch_code || '').trim();
       const cost = Number(Number(rawCost).toFixed(2));
       const subtotal = Number((qty * cost).toFixed(2));
@@ -193,6 +187,8 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
       validatedItems.push({
         product_id: productId,
         product_name: prodRes.rows[0].name,
+        prev_stock_qty: Number(prodRes.rows[0].stock_qty || 0),
+        prev_cost_price: Number(prodRes.rows[0].cost_price || 0),
         quantity: qty,
         unit_cost: cost,
         subtotal,
@@ -275,8 +271,59 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
       ]
     );
     const purchaseId = invRes.rows[0].id;
-    const createdBatches = [];
 
+    // خصم المبلغ المدفوع من الخزينة المختارة فقط (ولا خصم في الأجل)
+    if (effectivePaid > 0 && normalizedMethod !== 'credit') {
+      const requestedTreasuryId = parsePositiveInt(treasury_id);
+      const treasuryRes = requestedTreasuryId
+        ? await client.query(
+            'SELECT id, balance FROM treasuries WHERE id = $1 AND is_active = true FOR UPDATE',
+            [requestedTreasuryId]
+          )
+        : await client.query(
+            `SELECT id, balance
+             FROM treasuries
+             WHERE is_active = true
+             ORDER BY id ASC
+             LIMIT 1
+             FOR UPDATE`
+          );
+
+      if (requestedTreasuryId && treasuryRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: 'الخزينة المختارة غير موجودة أو غير نشطة' });
+      }
+
+      if (treasuryRes.rows.length > 0) {
+        const treasury = treasuryRes.rows[0];
+        const currentBal = Number(treasury.balance || 0);
+        if (currentBal < effectivePaid) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ message: 'رصيد الخزينة المختارة غير كافٍ لسداد الفاتورة' });
+        }
+
+        await client.query(
+          'UPDATE treasuries SET balance = $1 WHERE id = $2',
+          [roundMoney(currentBal - effectivePaid), treasury.id]
+        );
+
+        await client.query(
+          `INSERT INTO treasury_vouchers (
+             voucher_type, amount, treasury_id, party_type, party_id, notes, voucher_datetime, user_id
+           )
+           VALUES ('out', $1, $2, 'supplier', $3, $4, NOW(), $5)`,
+          [
+            effectivePaid,
+            treasury.id,
+            supplierId,
+            `سداد فاتورة شراء رقم ${invoiceNumber} (${normalizedMethod})`,
+            userId,
+          ]
+        );
+      }
+    }
+
+    const createdBatches = [];
     for (const vi of validatedItems) {
       await client.query(
         `INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost, subtotal, expiry_date)
@@ -284,7 +331,6 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
         [purchaseId, vi.product_id, vi.quantity, vi.unit_cost, vi.subtotal, vi.expiry_date]
       );
 
-      // إنشاء تشغيلة جديدة في product_batches ومزامنة stock_qty وأقرب expiry_date في products تلقائياً
       const batch = await addPurchaseBatch(client, {
         productId: vi.product_id,
         purchaseInvoiceId: purchaseId,
@@ -303,15 +349,17 @@ router.post('/invoices', authenticate, authorizeAny(['inventory.manage', 'purcha
         remaining_qty: Number(batch.remaining_qty),
       });
 
-      // تحديث سعر التكلفة فقط إلى آخر سعر شراء (الرصيد وتاريخ الصلاحية يتحدثان عبر addPurchaseBatch)
+      const nextAvgCost = calcWeightedAvgOnBuy(
+        vi.prev_stock_qty,
+        vi.prev_cost_price,
+        vi.quantity,
+        vi.unit_cost
+      );
       await client.query(
-        `UPDATE products
-         SET cost_price = $1
-         WHERE id = $2`,
-        [vi.unit_cost, vi.product_id]
+        'UPDATE products SET cost_price = $1 WHERE id = $2',
+        [nextAvgCost, vi.product_id]
       );
 
-      // تسجيل حركة المخزون مع رقم التشغيلة وتاريخ الصلاحية و user_id الفعلي
       const expNote = vi.expiry_date ? ` | صلاحية: ${vi.expiry_date}` : '';
       await client.query(
         `INSERT INTO stock_movements (product_id, change_qty, movement_type, reference_id, notes, user_id)

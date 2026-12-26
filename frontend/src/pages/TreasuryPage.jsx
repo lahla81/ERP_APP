@@ -21,7 +21,7 @@ import DateRangePresetSelect, {
   getDateRangeForPreset,
 } from '../components/DateRangePresetSelect';
 import '../styles/treasury.css';
-
+import { printTreasuryLedgerReport } from '../utils/reportPrint';
 const MOVEMENTS_LIMIT = 500;
 
 const EMPTY_EDIT_FORM = {
@@ -85,6 +85,17 @@ const toDatetimeLocal = (value) => {
 const getMovementTimestamp = (movement) =>
   new Date(movement.voucher_datetime || movement.created_at).getTime();
 
+const buildBoundaryTs = (dateStr, timeStr, isEnd) => {
+  if (!dateStr) return null;
+  const normalizedTime = timeStr
+    ? `${timeStr.length === 5 ? `${timeStr}:00` : timeStr}${isEnd ? '.999' : '.000'}`
+    : isEnd
+    ? '23:59:59.999'
+    : '00:00:00.000';
+  const ts = new Date(`${dateStr}T${normalizedTime}`).getTime();
+  return Number.isFinite(ts) ? ts : null;
+};
+
 export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
   const { currency } = useCompany();
   const activeCurrency = currency || 'ج.م';
@@ -95,7 +106,8 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
   const [toDate, setToDate] = useState(initialRange.to);
   const [refFilter, setRefFilter] = useState('');
   const [notesFilter, setNotesFilter] = useState('');
-
+  const [fromTime, setFromTime] = useState('00:00');
+  const [toTime, setToTime] = useState('23:59');
   const [accounts, setAccounts] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [accountBalance, setAccountBalance] = useState(0);
@@ -140,6 +152,8 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
   const loadReport = useCallback(
     async (accountIdOverride) => {
       const targetId = accountIdOverride ?? selectedAccountId;
+      const fromParam = fromDate ? `${fromDate}T${fromTime || '00:00'}:00` : '';
+      const toParam = toDate ? `${toDate}T${toTime || '23:59'}:59` : '';
       if (!targetId) return;
 
       setLoading(true);
@@ -148,8 +162,8 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
         const res = await api.get(`/treasury/accounts/${targetId}/movements`, {
           params: {
             limit: MOVEMENTS_LIMIT,
-            ...(fromDate ? { from: fromDate } : {}),
-            ...(toDate ? { to: toDate } : {}),
+            ...(fromDate ? { from: fromDate, from_datetime: fromParam } : {}),
+            ...(toDate ? { to: toDate, to_datetime: toParam } : {}),
           },
         });
 
@@ -173,7 +187,7 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
         setLoading(false);
       }
     },
-    [selectedAccountId, fromDate, toDate]
+    [selectedAccountId, fromDate, fromTime, toDate, toTime]
   );
 
   useEffect(() => {
@@ -187,8 +201,8 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
   }, [selectedAccountId, loadReport]);
 
   const filteredMovements = useMemo(() => {
-    const fromTs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
-    const toTs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+   const fromTs = buildBoundaryTs(fromDate, fromTime, false);
+    const toTs = buildBoundaryTs(toDate, toTime, true);
     const refQuery = refFilter.trim().toLowerCase();
     const notesQuery = notesFilter.trim().toLowerCase();
 
@@ -207,10 +221,9 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
         }`.toLowerCase();
         if (!haystack.includes(notesQuery)) return false;
       }
-
       return true;
     });
-  }, [movements, fromDate, toDate, refFilter, notesFilter]);
+  }, [movements, fromDate, fromTime, toDate, toTime, refFilter, notesFilter]);
 
   const computedLedger = useMemo(() => {
     const sortedAsc = [...filteredMovements].sort(
@@ -375,15 +388,25 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
     setError('');
     try {
       const remaining = new Set(movements.map((item) => Number(item.id)));
+      let deletedCount = 0;
+      const failedIds = [];
       for (const rawId of selectedIds) {
         const id = Number(rawId);
         if (!remaining.has(id)) continue;
-        const res = await api.delete(`/treasury/vouchers/${id}`);
-        const deletedIds = Array.isArray(res?.ids) ? res.ids : [id];
-        deletedIds.forEach((deletedId) => remaining.delete(Number(deletedId)));
+        try {
+          const res = await api.delete(`/treasury/vouchers/${id}`);
+          const deletedIds = Array.isArray(res?.ids) ? res.ids : [id];
+          deletedIds.forEach((deletedId) => remaining.delete(Number(deletedId)));
+          deletedCount += 1;
+        } catch {
+          failedIds.push(id);
+        }
       }
-      setSelectedIds([]);
+      setSelectedIds(failedIds);
       await Promise.all([loadAccounts(), loadReport()]);
+      if (failedIds.length > 0) {
+        setError(`تم حذف ${deletedCount} سند، وتعذر حذف السندات التالية: ${failedIds.join(', ')}`);
+      }
     } catch (err) {
       setError(err?.message || 'تعذر حذف السند المحدد');
     } finally {
@@ -468,6 +491,14 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
         </div>
       </header>
 
+      {movements.length >= MOVEMENTS_LIMIT && (
+        <div className="df-alert df-alert-warning">
+          <span>
+            تم الوصول للحد الأقصى للعرض ({MOVEMENTS_LIMIT} حركة). ضيّق نطاق التاريخ لضمان دقة الرصيد الافتتاحي والتقرير.
+          </span>
+        </div>
+      )}
+
       {error && (
         <div className="df-alert df-alert-error">
           <span>{error}</span>
@@ -482,38 +513,75 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
           <div className="df-tr-filters-grid">
             <DateRangePresetSelect
               value={periodPreset}
-              onChange={setPeriodPreset}
+              onChange={(nextPreset) => {
+                setPeriodPreset(nextPreset);
+                if (nextPreset === 'all') {
+                  setFromDate('');
+                  setToDate('');
+                  setFromTime('');
+                  setToTime('');
+                } else if (nextPreset !== 'custom') {
+                  setFromTime('00:00');
+                  setToTime('23:59');
+                }
+              }}
               onRangeChange={({ from, to }) => {
-                setFromDate(from);
-                setToDate(to);
+                setFromDate(from || '');
+                setToDate(to || '');
+                if (from) setFromTime((prev) => prev || '00:00');
+                if (to) setToTime((prev) => prev || '23:59');
               }}
             />
 
             <div>
-              <label className="df-label">من التاريخ</label>
-              <input
-                type="date"
-                className="df-input df-num"
-                value={fromDate}
-                onChange={(e) => {
-                  setPeriodPreset('custom');
-                  setFromDate(e.target.value);
-                }}
-              />
-            </div>
+            <label className="df-label">من التاريخ</label>
+            <input
+              type="date"
+              className="df-input df-num"
+              value={fromDate}
+              onChange={(e) => {
+                setPeriodPreset('custom');
+                setFromDate(e.target.value);
+                if (e.target.value && !fromTime) setFromTime('00:00');
+              }}
+            />
+            <label className="df-label" style={{ marginTop: 6 }}>الوقت</label>
+            <input
+              type="time"
+              step="60"
+              className="df-input df-num"
+              value={fromTime}
+              onChange={(e) => {
+                setPeriodPreset('custom');
+                setFromTime(e.target.value);
+              }}
+            />
+          </div>
 
-            <div>
-              <label className="df-label">إلى التاريخ</label>
-              <input
-                type="date"
-                className="df-input df-num"
-                value={toDate}
-                onChange={(e) => {
-                  setPeriodPreset('custom');
-                  setToDate(e.target.value);
-                }}
-              />
-            </div>
+          <div>
+            <label className="df-label">إلى التاريخ</label>
+            <input
+              type="date"
+              className="df-input df-num"
+              value={toDate}
+              onChange={(e) => {
+                setPeriodPreset('custom');
+                setToDate(e.target.value);
+                if (e.target.value && !toTime) setToTime('23:59');
+              }}
+            />
+            <label className="df-label" style={{ marginTop: 6 }}>الوقت</label>
+            <input
+              type="time"
+              step="60"
+              className="df-input df-num"
+              value={toTime}
+              onChange={(e) => {
+                setPeriodPreset('custom');
+                setToTime(e.target.value);
+              }}
+            />
+          </div>
 
             <div>
               <label className="df-label">رقم الحركة / المرجع</label>
@@ -560,7 +628,26 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
             <button type="button" className="df-btn df-btn-warning" onClick={() => loadReport()}>
               <Search size={15} /> عرض التقرير
             </button>
-            <button type="button" className="df-btn" onClick={() => window.print()}>
+            <button
+              type="button"
+              className="df-btn"
+              onClick={() =>
+                printTreasuryLedgerReport({
+                  account: selectedAccount,
+                  rows: computedLedger.rows,
+                  openingBalance: computedLedger.openingBalance,
+                  totalIn: computedLedger.totalIn,
+                  totalOut: computedLedger.totalOut,
+                  closingBalance: accountBalance,
+                  fromDate,
+                  fromTime,
+                  toDate,
+                  toTime,
+                  currencyLabel: activeCurrency,
+                  formatMoney,
+                })
+              }
+            >
               <Printer size={15} /> طباعة
             </button>
           </div>
@@ -813,7 +900,7 @@ export default function TreasuryPage({ canEditDatetime = true, onOpenTab }) {
                     <tr className="df-tr-opening-row">
                       <td className="df-text-center">—</td>
                       <td>رصيد سابق</td>
-                      <td>{fromDate || '-'}</td>
+                      <td>{fromDate ? `${fromDate}${fromTime ? ` ${fromTime}` : ''}` : 'الكل'}</td>
                       <td>-</td>
                       <td className="df-text-left">{formatMoney(0, activeCurrency)}</td>
                       <td className="df-text-left">{formatMoney(0, activeCurrency)}</td>

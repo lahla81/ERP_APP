@@ -1003,6 +1003,7 @@ export default function PosPage() {
 
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnInvoiceId, setReturnInvoiceId] = useState('');
+  const [returnDirectMode, setReturnDirectMode] = useState(false);
 
   const [closeModalState, setCloseModalState] = useState({ isOpen: false, shift: null, isForced: false });
   const [actualCash, setActualCash] = useState('');
@@ -1591,8 +1592,9 @@ export default function PosPage() {
     }
   };
 
-  const openReturnForInvoice = (invoiceRef = '') => {
+  const openReturnForInvoice = (invoiceRef = '', directMode = false) => {
     setReturnInvoiceId(invoiceRef ? String(invoiceRef) : '');
+    setReturnDirectMode(Boolean(directMode && !invoiceRef));
     setShowInvoicesModal(false);
     setShowReturnModal(true);
   };
@@ -1665,7 +1667,8 @@ export default function PosPage() {
 
         <div className="df-topbar-actions">
           <button type="button" onClick={openRecentInvoices} className="df-btn"><FileText size={15} /> الفواتير</button>
-          <button type="button" onClick={() => openReturnForInvoice('')} className="df-btn df-btn-soft-primary"><RotateCcw size={15} /> مرتجع فاتورة</button>
+          <button type="button" onClick={() => openReturnForInvoice('', false)} className="df-btn df-btn-soft-primary"><RotateCcw size={15} /> مرتجع فاتورة</button>
+          <button type="button" onClick={() => openReturnForInvoice('', true)} className="df-btn"><RotateCcw size={15} /> مرتجع مباشر</button>
           {activeShift && (
             <>
               <button type="button" onClick={() => setShowHeldModal(true)} className="df-btn df-btn-warning">
@@ -1840,15 +1843,20 @@ export default function PosPage() {
           loading={loadingInvoices}
           onClose={() => setShowInvoicesModal(false)}
           onReprint={handleReprintFromList}
-          onOpenReturn={openReturnForInvoice}
+          onOpenReturn={(ref) => openReturnForInvoice(ref, false)}
           currency={currency}
         />
       )}
 
       <PartialReturnModal
         isOpen={showReturnModal}
-        onClose={() => { setShowReturnModal(false); setReturnInvoiceId(''); }}
+        onClose={() => {
+          setShowReturnModal(false);
+          setReturnInvoiceId('');
+          setReturnDirectMode(false);
+        }}
         initialInvoiceId={returnInvoiceId}
+        initialDirectMode={returnDirectMode}
         shiftId={activeShift?.id || null}
         onReturnSuccess={(data) => {
           showAlert('success', data?.message || 'تم تسجيل المرتجع وتحديث المخزون بنجاح');

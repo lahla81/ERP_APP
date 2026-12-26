@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import { X, Printer } from 'lucide-react';
+import { escapeHtml, formatMoney } from '../utils/format';
 
-export default function BarcodeModal({ product, onClose }) {
+export default function BarcodeModal({ product, onClose, currency = 'ج.م' }) {
   const svgRef = useRef(null);
   const [copies, setCopies] = useState(1);
   const [showPrice, setShowPrice] = useState(true);
@@ -30,25 +31,29 @@ export default function BarcodeModal({ product, onClose }) {
   const handlePrint = () => {
     const svgHtml = svgRef.current ? svgRef.current.outerHTML : '';
     const count = Math.max(1, Math.min(100, Number(copies) || 1));
+    const safeName = escapeHtml(product.name);
+    const priceText = escapeHtml(formatMoney(finalPrice, currency));
 
     let labelsHtml = '';
     for (let i = 0; i < count; i++) {
       labelsHtml += `
         <div class="label">
-          <div class="name">${product.name}</div>
+          <div class="name">${safeName}</div>
           ${svgHtml}
-          ${showPrice ? `<div class="price">${Number(finalPrice).toFixed(2)} ج.م</div>` : ''}
+          ${showPrice ? `<div class="price">${priceText}</div>` : ''}
         </div>
       `;
     }
 
     const win = window.open('', '_blank', 'width=600,height=600');
+    if (!win) return;
+
     win.document.write(`
       <!doctype html>
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="UTF-8" />
-        <title>طباعة باركود - ${product.name}</title>
+        <title>طباعة باركود - ${safeName}</title>
         <style>
           body { font-family: Arial, sans-serif; margin: 10px; display: flex; flex-wrap: wrap; gap: 10px; }
           .label {
@@ -71,49 +76,61 @@ export default function BarcodeModal({ product, onClose }) {
   };
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px',
-      }}
-    >
-      <div className="card" style={{ width: '100%', maxWidth: '420px', margin: 0 }}>
-        <div className="card-header">
-          <h3 style={{ margin: 0 }}>طباعة ملصق الباركود</h3>
-          <button className="btn btn-light" onClick={onClose}><X size={16} /></button>
+    <div className="df-overlay" style={{ zIndex: 1200 }}>
+      <div className="df-modal" style={{ maxWidth: 420 }}>
+        <div className="df-panel-header">
+          <h3 className="df-panel-title">طباعة ملصق الباركود</h3>
+          <button type="button" className="df-modal-close" onClick={onClose}>
+            <X size={16} />
+          </button>
         </div>
 
-        {/* معاينة الاستيكر */}
-        <div style={{ border: '1px dashed #94a3b8', borderRadius: '8px', padding: '16px', textAlign: 'center', background: '#fff', marginBottom: '16px' }}>
-          <div style={{ fontWeight: 700, marginBottom: '6px' }}>{product.name}</div>
-          <svg ref={svgRef}></svg>
-          {showPrice && (
-            <div style={{ fontWeight: 700, fontSize: '16px', marginTop: '4px', color: '#0f172a' }}>
-              {Number(finalPrice).toFixed(2)} ج.م
-            </div>
-          )}
-        </div>
+        <div className="df-modal-body">
+          <div
+            style={{
+              border: '1px dashed #94a3b8',
+              borderRadius: 8,
+              padding: 16,
+              textAlign: 'center',
+              background: '#fff',
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>{product.name}</div>
+            <svg ref={svgRef} />
+            {showPrice && (
+              <div style={{ fontWeight: 700, fontSize: 16, marginTop: 4, color: '#0f172a' }}>
+                {formatMoney(finalPrice, currency)}
+              </div>
+            )}
+          </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div>
-            <label style={{ display: 'block', marginBottom: '4px', fontWeight: 600 }}>عدد الملصقات للطباعة</label>
+            <label className="df-label">عدد الملصقات للطباعة</label>
             <input
-              className="input"
+              className="df-input df-num"
               type="number"
               min="1"
               max="100"
-              style={{ width: '100%' }}
               value={copies}
               onChange={(e) => setCopies(e.target.value)}
             />
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-            <input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={showPrice}
+              onChange={(e) => setShowPrice(e.target.checked)}
+            />
             <span>إظهار السعر على الملصق</span>
           </label>
+        </div>
 
-          <button className="btn btn-primary" style={{ justifyContent: 'center' }} onClick={handlePrint}>
+        <div className="df-modal-footer">
+          <button type="button" className="df-btn" onClick={onClose}>
+            إغلاق
+          </button>
+          <button type="button" className="df-btn df-btn-primary" onClick={handlePrint}>
             <Printer size={16} /> طباعة الملصقات ({copies})
           </button>
         </div>

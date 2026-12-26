@@ -14,14 +14,13 @@ export function buildCustomerLedger(
     if (String(inv.status || '').toUpperCase() === 'CANCELLED') continue;
     const dt = new Date(inv.created_at);
     const total = Number(inv.total_amount || 0);
-    const paid = Number(inv.paid_amount || 0);
     events.push({
       key: `inv-${inv.id}`,
       dateObj: dt,
       typeLabel: 'بيع آجل',
       badgeCls: 'df-badge-success',
       debit: total,
-      credit: paid > 0 ? paid : 0,
+      credit: 0,
       refNo: inv.invoice_number || `#${inv.id}`,
       notes: '',
     });

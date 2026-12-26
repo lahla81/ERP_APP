@@ -460,6 +460,26 @@ router.post('/products/:id/adjust-stock', authenticate, authorizeAny(['inventory
   }
 });
 
+router.get('/products/check-barcode', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
+  const barcode = String(req.query.barcode || '').trim();
+  if (!barcode) return res.json({ exists: false, product: null });
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT p.id, p.name, p.barcode, p.supplier_id, p.cost_price, p.sale_price, s.name AS supplier_name
+       FROM products p
+       LEFT JOIN suppliers s ON s.id = p.supplier_id
+       WHERE LOWER(TRIM(COALESCE(p.barcode, ''))) = LOWER($1)
+       LIMIT 1`,
+      [barcode]
+    );
+    if (!rows.length) return res.json({ exists: false, product: null });
+    return res.json({ exists: true, product: rows[0] });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
 router.get('/products/:id/batches', authenticate, authorizeAny(['inventory.manage', 'purchases.create']), async (req, res) => {
   try {
     const { rows } = await pool.query(

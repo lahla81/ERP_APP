@@ -730,3 +730,24 @@
   align-items: center;
   gap: 8px;
 }
+.df-modal-body > * {
+  flex-shrink: 0;
+}
+
+.df-modal .df-sup-card {
+  flex-shrink: 0;
+  background: var(--df-bg-surface);
+  color: var(--df-text);
+  min-height: 38px;
+}
+
+.df-modal .df-sup-card-head {
+  background: #f1f5f9;
+  color: var(--df-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}

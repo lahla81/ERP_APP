@@ -11,6 +11,8 @@ export function getDateRangeForPreset(preset, baseDate = new Date()) {
   const d = baseDate.getDate();
 
   switch (preset) {
+    case 'all':
+      return { from: '', to: '' };
     case 'today': {
       const s = toIsoDate(new Date(y, m, d));
       return { from: s, to: s };
@@ -57,6 +59,7 @@ export function getDateRangeForPreset(preset, baseDate = new Date()) {
 
 const PRESET_OPTIONS = [
   { value: 'today', label: 'اليوم' },
+  { value: 'all', label: 'الكل'},
   { value: 'yesterday', label: 'الأمس' },
   { value: 'this_month', label: 'الشهر الحالي' },
   { value: 'last_month', label: 'الشهر السابق' },

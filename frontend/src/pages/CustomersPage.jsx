@@ -18,11 +18,12 @@ import {
   Tags,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useCompany } from '../context/CompanyContext';
 import { formatDateTime, formatMoney, formatQty, PAYMENT_LABELS } from '../utils/format';
 import { buildCustomerLedger } from '../utils/ledger';
 import '../styles/customers.css';
 import CustomerSpecialDiscountsModal from '../components/CustomerSpecialDiscountsModal';
-
+import { printCustomerLedgerReport } from '../utils/reportPrint';
 const EMPTY_FORM = {
   name: '',
   phone1: '',
@@ -37,6 +38,8 @@ const DEFAULT_CATEGORIES = ['عادي', 'VIP', 'جملة', 'توصيل', 'صحي
 const CATEGORIES_STORAGE_KEY = 'erp_customer_categories';
 
 export default function CustomersPage({ user }) {
+  const { currency } = useCompany();
+  const activeCurrency = currency || 'ج.م';
   const perms = Array.isArray(user?.permissions) ? user.permissions : [];
   const canManageSpecialDiscounts =
     perms.includes('customers.special_discounts') || perms.includes('users.manage');
@@ -724,6 +727,7 @@ export default function CustomersPage({ user }) {
       {discountCustomer && (
         <CustomerSpecialDiscountsModal
           customer={discountCustomer}
+          currency={activeCurrency}
           onClose={() => setDiscountCustomer(null)}
         />
       )}
@@ -1169,7 +1173,21 @@ export default function CustomersPage({ user }) {
             </div>
 
             <div className="df-modal-footer">
-              <button type="button" className="df-btn" onClick={() => window.print()}>طباعة التقرير</button>
+              <button type="button" className="df-btn"  
+                onClick={() =>
+                  printCustomerLedgerReport({
+                    customer: ledgerModal.customer,
+                    rows: ledgerModal.rows,
+                    openingBalance: ledgerModal.openingBalance,
+                    totalDebit: ledgerModal.totalDebit,
+                    totalCredit: ledgerModal.totalCredit,
+                    closingBalance: ledgerModal.closingBalance,
+                    fromDate: ledgerModal.fromDate,
+                    toDate: ledgerModal.toDate,
+                    formatMoney,
+                    formatDateTime,
+                  })
+                }>طباعة التقرير</button>
               <button type="button" className="df-btn" onClick={() => setLedgerModal((p) => ({ ...p, open: false }))}>إغلاق</button>
             </div>
           </div>

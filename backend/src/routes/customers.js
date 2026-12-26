@@ -6,6 +6,7 @@ const { createSafeAudit, getUserId, isAdminUser, roundMoney } = require('../util
 const { logAudit } = require('../middleware/auth');
 const safeAudit = createSafeAudit(logAudit, 'CUSTOMERS_AUDIT');
 const { sendCsv, parseCsvRows } = require('../utils/csv');
+const { applyTreasuryMovement } = require('../utils/treasuryLedger');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['cash', 'visa', 'instapay', 'wallet']);
 
@@ -23,9 +24,12 @@ const fetchCustomersWithBalances = async (q) => {
   const result = await pool.query(
     `SELECT
        c.*,
+       COALESCE(inv.total_sales, 0) AS invoice_sales,
        COALESCE(inv.total_remaining, 0) AS invoice_debt,
        COALESCE(pay.total_paid, 0) AS manual_payments,
-       GREATEST(inv.last_invoice_at, pay.last_payment_at, c.created_at) AS last_activity_at,
+       COALESCE(vch.voucher_in_extra, 0) AS voucher_in_extra,
+       COALESCE(vch.voucher_out_total, 0) AS voucher_out_total,
+       GREATEST(inv.last_invoice_at, pay.last_payment_at, vch.last_voucher_at, c.created_at) AS last_activity_at,
        inv.last_invoice_at,
        inv.last_invoice_number,
        COALESCE(inv.invoice_count, 0) AS invoice_count
@@ -35,6 +39,7 @@ const fetchCustomersWithBalances = async (q) => {
          customer_key,
          customer_id,
          c_name_key,
+         SUM(COALESCE(total_amount, 0)) AS total_sales,
          SUM(COALESCE(remaining_amount, 0)) AS total_remaining,
          MAX(created_at) AS last_invoice_at,
          COUNT(*) AS invoice_count,
@@ -47,6 +52,7 @@ const fetchCustomersWithBalances = async (q) => {
            END AS customer_key,
            customer_id,
            LOWER(TRIM(customer_name)) AS c_name_key,
+           total_amount,
            remaining_amount,
            invoice_number,
            created_at
@@ -65,6 +71,31 @@ const fetchCustomersWithBalances = async (q) => {
        FROM customer_payments
        GROUP BY customer_id
      ) pay ON pay.customer_id = c.id
+     LEFT JOIN (
+       SELECT
+         v.party_id AS customer_id,
+         COALESCE(SUM(
+           CASE
+             WHEN v.voucher_type = 'in'
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM customer_payments cp
+                 WHERE cp.customer_id = v.party_id
+                   AND cp.amount = v.amount
+                   AND ABS(EXTRACT(EPOCH FROM (cp.created_at - v.voucher_datetime))) < 60
+               )
+             THEN v.amount
+             ELSE 0
+           END
+         ), 0) AS voucher_in_extra,
+         COALESCE(SUM(
+           CASE WHEN v.voucher_type = 'out' THEN v.amount ELSE 0 END
+         ), 0) AS voucher_out_total,
+         MAX(v.voucher_datetime) AS last_voucher_at
+       FROM treasury_vouchers v
+       WHERE v.party_type = 'customer' AND v.party_id IS NOT NULL
+       GROUP BY v.party_id
+     ) vch ON vch.customer_id = c.id
      WHERE (
        $1::text = ''
        OR c.name ILIKE '%' || $1::text || '%'
@@ -81,9 +112,14 @@ const fetchCustomersWithBalances = async (q) => {
 
   return result.rows.map((r) => {
     const opening = Number(r.opening_balance || 0);
-    const invoiceDebt = Number(r.invoice_debt || 0);
+    const invoiceSales = Number(r.invoice_sales || 0);
     const manualPaid = Number(r.manual_payments || 0);
-    const balance = roundMoney(opening + invoiceDebt - manualPaid);
+    const voucherInExtra = Number(r.voucher_in_extra || 0);
+    const voucherOutTotal = Number(r.voucher_out_total || 0);
+
+    const balance = roundMoney(
+      opening + invoiceSales + voucherOutTotal - manualPaid - voucherInExtra
+    );
     const lastActivity = r.last_invoice_at || r.last_activity_at || r.created_at;
     const isInactive = !lastActivity || new Date(lastActivity) < sixMonthsAgo;
 
@@ -300,7 +336,7 @@ router.delete('/:id', async (req, res) => {
 router.post('/:id/payments', async (req, res) => {
   const userId = getUserId(req);
   const customerId = Number(req.params.id);
-  const { amount, payment_method = 'cash', notes = '' } = req.body || {};
+  const { amount, payment_method = 'cash', treasury_id = null, notes = '' } = req.body || {};
 
   const numAmount = Number(amount);
   const normalizedMethod = String(payment_method || 'cash').toLowerCase();
@@ -324,12 +360,25 @@ router.post('/:id/payments', async (req, res) => {
       return res.status(404).json({ message: 'العميل غير موجود' });
     }
 
+    const roundedPay = Number(numAmount.toFixed(2));
+    const cleanPayNotes = String(notes || '').trim();
     const insertRes = await client.query(
       `INSERT INTO customer_payments (customer_id, amount, payment_method, notes, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, NOW())
        RETURNING *`,
-      [customerId, Number(numAmount.toFixed(2)), normalizedMethod, String(notes || '').trim(), userId]
+      [customerId, roundedPay, normalizedMethod, cleanPayNotes, userId]
     );
+    await applyTreasuryMovement(client, {
+      voucherType: 'in',
+      amount: roundedPay,
+      treasuryId: treasury_id,
+      paymentMethod: normalizedMethod,
+      partyType: 'customer',
+      partyId: customerId,
+      notes: cleanPayNotes || `تحصيل من العميل "${custRes.rows[0].name}"`,
+      userId,
+      enforceSufficientBalance: false,
+    });
     await client.query('COMMIT');
 
     await safeAudit(

@@ -3,17 +3,19 @@ import { Tag, Plus, Trash2, X, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import { formatMoney } from '../utils/format';
 
+const EMPTY_FORM = {
+  product_id: '',
+  discount_type: 'percent',
+  discount_value: '',
+};
+
 export default function CustomerSpecialDiscountsModal({ customer, onClose, currency = 'ج.م' }) {
   const [discounts, setDiscounts] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({
-    product_id: '',
-    discount_type: 'percent',
-    discount_value: '',
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
 
   const loadData = useCallback(async () => {
     if (!customer?.id) return;
@@ -24,10 +26,20 @@ export default function CustomerSpecialDiscountsModal({ customer, onClose, curre
         api.get(`/customers/${customer.id}/discounts`),
         api.get('/inventory/products', { params: { status: 'active' } }),
       ]);
-      setDiscounts(Array.isArray(discRes) ? discRes : []);
+      const discList = Array.isArray(discRes) ? discRes : [];
       const prods = Array.isArray(prodRes) ? prodRes : [];
+      setDiscounts(discList);
       setProducts(prods);
-      setForm((prev) => ({ ...prev, product_id: prev.product_id || (prods[0]?.id ? String(prods[0].id) : '') }));
+      setForm((prev) => ({
+        product_id:
+          prev.product_id && prods.some((p) => String(p.id) === String(prev.product_id))
+            ? prev.product_id
+            : prods[0]?.id
+            ? String(prods[0].id)
+            : '',
+        discount_type: prev.discount_type || 'percent',
+        discount_value: '',
+      }));
     } catch (err) {
       setError(err?.message || 'تعذر تحميل الخصومات الخاصة');
     } finally {
@@ -36,8 +48,11 @@ export default function CustomerSpecialDiscountsModal({ customer, onClose, curre
   }, [customer?.id]);
 
   useEffect(() => {
+    setDiscounts([]);
+    setError('');
+    setForm(EMPTY_FORM);
     loadData();
-  }, [loadData]);
+  }, [customer?.id, loadData]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -60,6 +75,7 @@ export default function CustomerSpecialDiscountsModal({ customer, onClose, curre
   };
 
   const handleDelete = async (discountId) => {
+    setError('');
     try {
       await api.delete(`/customers/${customer.id}/discounts/${discountId}`);
       await loadData();
@@ -69,7 +85,7 @@ export default function CustomerSpecialDiscountsModal({ customer, onClose, curre
   };
 
   return (
-    <div className="df-overlay">
+    <div className="df-overlay" style={{ zIndex: 1200 }}>
       <div className="df-modal" style={{ maxWidth: 680 }}>
         <div className="df-panel-header">
           <h3 className="df-panel-title">

@@ -182,7 +182,7 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
     }
 
     const selectedTreasury = treasuries.find((t) => String(t.id) === String(treasuryId));
-    if (!selectedTreasury || selectedTreasury._fallback) {
+    if (!selectedTreasury) {
       return setMsg({ type: 'error', text: 'يرجى التأكد من تهيئة جدول الخزائن في قاعدة البيانات.' });
     }
 
@@ -305,8 +305,18 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
               </table>
             )}
             {partyId && invoices.length > 0 && (
-              <div className="df-hint" style={{ marginTop: 8 }}>
+              <div
+                className={`df-hint ${
+                  Number(amount || 0) > 0 && allocatedTotal - Number(amount || 0) > 0.01
+                    ? 'is-danger'
+                    : ''
+                }`}
+                style={{ marginTop: 8 }}
+              >
                 إجمالي الموزع: {formatMoney(allocatedTotal, activeCurrency)}
+                {Number(amount || 0) > 0 && allocatedTotal - Number(amount || 0) > 0.01
+                  ? ' — تنبيه: الموزع يتجاوز مبلغ المستند!'
+                  : ''}
               </div>
             )}
           </div>
