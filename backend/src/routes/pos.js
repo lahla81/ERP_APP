@@ -15,6 +15,14 @@ const {
 const ALLOWED_PAYMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet', 'credit'];
 const ALLOWED_SETTLEMENT_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
 
+const PAYMENT_LABELS_AR = {
+  cash: 'نقدي',
+  visa: 'فيزا',
+  instapay: 'إنستاباي',
+  wallet: 'محفظة',
+  credit: 'آجل',
+};
+
 const canManageInventory = (req) => hasPermission(req, 'inventory.manage');
 const safeAudit = createSafeAudit(logAudit, 'POS_AUDIT');
 
@@ -397,104 +405,6 @@ router.get('/sales', async (req, res) => {
   const admin = isAdminUser(req);
   const q = String(req.query.q ?? '').trim();
 
-  try {
-    let result;
-    if (shiftId && Number.isInteger(shiftId) && shiftId > 0) {
-      if (!admin) {
-        const shiftCheck = await pool.query('SELECT user_id FROM pos_shifts WHERE id = $1', [shiftId]);
-        if (shiftCheck.rows.length > 0 && Number(shiftCheck.rows[0].user_id) !== Number(userId)) {
-          return res.status(403).json({ message: 'لا يمكنك عرض فواتير وردية مستخدم آخر' });
-        }
-      }
-      result = await pool.query(
-        `SELECT * FROM sales_invoices
-         WHERE shift_id = $1
-         ORDER BY created_at DESC
-         LIMIT $2`,
-        [shiftId, limit]
-      );
-    } else {
-      const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-      const viewAll = admin || perms.includes('pos.view_all_shifts');
-      const todayOnly = !viewAll && perms.includes('pos.view_today_invoices');
-      if (viewAll) {
-        result = await pool.query(
-          `SELECT * FROM sales_invoices
-           ORDER BY created_at DESC
-           LIMIT $1`,
-          [limit]
-        );
-      } else if (todayOnly) {
-        result = await pool.query(
-          `SELECT * FROM sales_invoices
-           WHERE created_at::date = CURRENT_DATE
-           ORDER BY created_at DESC
-           LIMIT $1`,
-          [limit]
-        );
-      } else {
-        result = await pool.query(
-          `SELECT * FROM sales_invoices
-           WHERE user_id = $1
-           ORDER BY created_at DESC
-           LIMIT $2`,
-          [userId, limit]
-        );
-      }
-    }
-
-    res.json(result.rows.map(formatInvoiceRow));
-  } catch (err) {
-    console.error('LIST SALES ERROR:', err);
-    res.status(500).json({ message: 'خطأ في جلب الفواتير', error: err.message });
-  }
-});
-
-router.get('/sales/:id', async (req, res) => {
-  const identifier = String(req.params.id).trim();
-  const isNumeric = /^\d+$/.test(identifier);
-
-  try {
-    const invRes = await pool.query(
-      isNumeric
-        ? `SELECT * FROM sales_invoices WHERE id = $1`
-        : `SELECT * FROM sales_invoices WHERE invoice_number = $1`,
-      [isNumeric ? Number(identifier) : identifier]
-    );
-
-    if (invRes.rows.length === 0) {
-      return res.status(404).json({ message: 'لم يتم العثور على الفاتورة' });
-    }
-
-    const invoice = invRes.rows[0];
-    const itemsRes = await pool.query(
-      `SELECT * FROM sales_items WHERE invoice_id = $1 ORDER BY id ASC`,
-      [invoice.id]
-    );
-
-    res.json({
-      ...formatInvoiceRow(invoice),
-      items: itemsRes.rows.map((item) => ({
-        ...item,
-        name: item.product_name,
-        price: Number(item.unit_price),
-        quantity: Number(item.quantity),
-        returned_quantity: Number(item.returned_quantity || 0),
-      })),
-    });
-  } catch (err) {
-    console.error('GET SALE ERROR:', err);
-    res.status(500).json({ message: 'خطأ في جلب تفاصيل الفاتورة', error: err.message });
-  }
-});
-
-router.get('/sales', async (req, res) => {
-  const userId = getUserId(req);
-  const shiftId = req.query.shift_id ? Number(req.query.shift_id) : null;
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-  const admin = isAdminUser(req);
-  const q = String(req.query.q ?? '').trim();
-
   const searchClause = `
     AND (
       $search::text = ''
@@ -562,6 +472,489 @@ router.get('/sales', async (req, res) => {
   }
 });
 
+router.get('/sales/:id', async (req, res) => {
+  const identifier = String(req.params.id).trim();
+  const isNumeric = /^\d+$/.test(identifier);
+
+  try {
+    const invRes = await pool.query(
+      isNumeric
+        ? `SELECT * FROM sales_invoices WHERE id = $1`
+        : `SELECT * FROM sales_invoices WHERE invoice_number = $1`,
+      [isNumeric ? Number(identifier) : identifier]
+    );
+
+    if (invRes.rows.length === 0) {
+      return res.status(404).json({ message: 'لم يتم العثور على الفاتورة' });
+    }
+
+    const invoice = invRes.rows[0];
+    const itemsRes = await pool.query(
+      `SELECT * FROM sales_items WHERE invoice_id = $1 ORDER BY id ASC`,
+      [invoice.id]
+    );
+
+    res.json({
+      ...formatInvoiceRow(invoice),
+      items: itemsRes.rows.map((item) => ({
+        ...item,
+        name: item.product_name,
+        price: Number(item.unit_price),
+        quantity: Number(item.quantity),
+        returned_quantity: Number(item.returned_quantity || 0),
+      })),
+    });
+  } catch (err) {
+    console.error('GET SALE ERROR:', err);
+    res.status(500).json({ message: 'خطأ في جلب تفاصيل الفاتورة', error: err.message });
+  }
+});
+
+router.post('/sales', async (req, res) => {
+  const userId = getUserId(req);
+  const {
+    shift_id,
+    customer_id,
+    customerId,
+    customer_name = 'عميل نقدي',
+    items = [],
+    discount = 0,
+    delivery_fee = 0,
+    delivery_paid_from_drawer = false,
+    extra_charge_name = '',
+    extra_charge_rate = 0,
+    extra_charge_value = 0,
+    payment_method = 'cash',
+    paid_amount,
+    is_partial = false,
+    partial_method = 'cash',
+    treasury_id = null,
+  } = req.body || {};
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ message: 'السلة فارغة، يجب إضافة صنف واحد على الأقل' });
+  }
+
+  const rawPayment = String(payment_method).trim().toLowerCase();
+  const isPartialSale = is_partial === true || rawPayment === 'partial';
+  const isCreditSale = !isPartialSale && rawPayment === 'credit';
+
+  let storedPaymentMethod = rawPayment;
+  if (isPartialSale) {
+    const candidate = String(
+      partial_method ?? (rawPayment !== 'partial' ? rawPayment : 'cash')
+    )
+      .trim()
+      .toLowerCase();
+    if (!ALLOWED_SETTLEMENT_METHODS.includes(candidate)) {
+      return res.status(400).json({ message: 'طريقة سداد الجزء المدفوع غير مدعومة' });
+    }
+    storedPaymentMethod = candidate;
+  } else if (!ALLOWED_PAYMENT_METHODS.includes(rawPayment)) {
+    return res.status(400).json({ message: 'طريقة الدفع غير مدعومة' });
+  }
+
+  const cleanedCustomer = String(customer_name || '').trim();
+  if ((isCreditSale || isPartialSale) && (!cleanedCustomer || cleanedCustomer === 'عميل نقدي')) {
+    return res.status(400).json({
+      message: isCreditSale
+        ? 'يرجى إدخال اسم العميل عند البيع بالأجل'
+        : 'يرجى إدخال اسم العميل لتسجيل الجزء المتبقي (الأجل) على حسابه',
+    });
+  }
+  const finalCustomerName = cleanedCustomer || 'عميل نقدي';
+
+  const discountAmount = discount === '' || discount === null ? 0 : Number(discount);
+  if (!Number.isFinite(discountAmount) || discountAmount < 0) {
+    return res.status(400).json({ message: 'قيمة الخصم غير صالحة' });
+  }
+
+  const deliveryFeeRaw = delivery_fee === '' || delivery_fee === null ? 0 : Number(delivery_fee);
+  if (!Number.isFinite(deliveryFeeRaw) || deliveryFeeRaw < 0) {
+    return res.status(400).json({ message: 'قيمة مصاريف التوصيل غير صالحة' });
+  }
+  const deliveryFeeAmount = Number(deliveryFeeRaw.toFixed(2));
+  const deliveryPaidDrawer = deliveryFeeAmount > 0 ? Boolean(delivery_paid_from_drawer) : false;
+
+  const extraRateRaw =
+    extra_charge_rate === '' || extra_charge_rate === null ? 0 : Number(extra_charge_rate);
+  const extraValRaw =
+    extra_charge_value === '' || extra_charge_value === null ? 0 : Number(extra_charge_value);
+  if (!Number.isFinite(extraRateRaw) || extraRateRaw < 0 || !Number.isFinite(extraValRaw) || extraValRaw < 0) {
+    return res.status(400).json({ message: 'نسبة أو قيمة الإضافة غير صالحة' });
+  }
+  const extraRateAmount = Number(extraRateRaw.toFixed(2));
+  const extraValAmount = Number(extraValRaw.toFixed(2));
+
+  const aggregatedQty = new Map();
+  for (const rawItem of items) {
+    const productId = Number(rawItem.product_id ?? rawItem.id);
+    const quantity = Number(rawItem.quantity);
+    if (!Number.isInteger(productId) || productId <= 0 || !Number.isFinite(quantity) || quantity <= 0) {
+      return res.status(400).json({ message: 'بيانات أحد الأصناف أو كميته غير صالحة' });
+    }
+    aggregatedQty.set(productId, Number(((aggregatedQty.get(productId) || 0) + quantity).toFixed(3)));
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    let activeShift = null;
+    if (shift_id) {
+      const parsedShiftId = Number(shift_id);
+      if (!Number.isInteger(parsedShiftId) || parsedShiftId <= 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'رقم الوردية غير صالح' });
+      }
+      const sRes = await client.query(
+        `SELECT * FROM pos_shifts WHERE id = $1 FOR UPDATE`,
+        [parsedShiftId]
+      );
+      activeShift = sRes.rows[0] || null;
+      if (activeShift && userId && Number(activeShift.user_id) !== Number(userId) && !isAdminUser(req)) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({ message: 'لا يمكنك تسجيل مبيعات على وردية مستخدم آخر' });
+      }
+    } else if (userId) {
+      const sRes = await client.query(
+        `SELECT * FROM pos_shifts
+         WHERE user_id = $1 AND status = 'OPEN'
+         ORDER BY opened_at DESC
+         LIMIT 1
+         FOR UPDATE`,
+        [userId]
+      );
+      activeShift = sRes.rows[0] || null;
+    }
+
+    if (!activeShift || activeShift.status !== 'OPEN') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'يجب فتح وردية أولاً قبل إتمام عملية البيع' });
+    }
+
+    const rawCustomerId = customer_id ?? customerId ?? null;
+    let resolvedCustomerId =
+      rawCustomerId !== null &&
+      rawCustomerId !== '' &&
+      Number.isInteger(Number(rawCustomerId)) &&
+      Number(rawCustomerId) > 0
+        ? Number(rawCustomerId)
+        : null;
+    if (resolvedCustomerId) {
+      const custCheck = await client.query(`SELECT id FROM customers WHERE id = $1`, [resolvedCustomerId]);
+      if (custCheck.rows.length === 0) resolvedCustomerId = null;
+    }
+    if (!resolvedCustomerId && cleanedCustomer && cleanedCustomer !== 'عميل نقدي') {
+      const byNameRes = await client.query(
+        `SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) ORDER BY id ASC LIMIT 1`,
+        [cleanedCustomer]
+      );
+      if (byNameRes.rows.length > 0) resolvedCustomerId = byNameRes.rows[0].id;
+    }
+
+    const specialDiscountMap = new Map();
+    if (resolvedCustomerId && aggregatedQty.size > 0) {
+      const productIds = Array.from(aggregatedQty.keys());
+      const discRows = await client.query(
+        `SELECT product_id, discount_type, discount_value
+         FROM customer_product_discounts
+         WHERE customer_id = $1 AND product_id = ANY($2::int[]) AND is_active = TRUE`,
+        [resolvedCustomerId, productIds]
+      );
+      for (const row of discRows.rows) {
+        specialDiscountMap.set(Number(row.product_id), row);
+      }
+    }
+
+    const preparedItems = [];
+    let subtotal = 0;
+
+    for (const [productId, quantity] of aggregatedQty.entries()) {
+      const prodRes = await client.query(
+        `SELECT id, name, sale_price, discount_price, cost_price, stock_qty, is_active
+         FROM products
+         WHERE id = $1
+         FOR UPDATE`,
+        [productId]
+      );
+
+      if (prodRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: `المنتج رقم ${productId} غير موجود` });
+      }
+
+      const product = prodRes.rows[0];
+      if (product.is_active === false) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: `الصنف "${product.name}" مؤرشف وغير متاح للبيع` });
+      }
+
+      const availableQty = Number(product.stock_qty || 0);
+      if (availableQty < quantity) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: `الكمية غير كافية للصنف "${product.name}" (المتاح: ${availableQty})`,
+        });
+      }
+
+      const { effectivePrice: baseUnitPrice } = getEffectivePrice(product);
+      let unitPrice = baseUnitPrice;
+      const d = specialDiscountMap.get(Number(product.id));
+      if (d) {
+        const val = Number(d.discount_value || 0);
+        unitPrice =
+          d.discount_type === 'amount'
+            ? Math.max(0, roundMoney(baseUnitPrice - val))
+            : Math.max(0, roundMoney(baseUnitPrice * (1 - val / 100)));
+      }
+      const costPrice = Number(product.cost_price || 0);
+      const lineSubtotal = Number((unitPrice * quantity).toFixed(2));
+
+      subtotal += lineSubtotal;
+      preparedItems.push({
+        product_id: product.id,
+        product_name: product.name,
+        quantity,
+        unit_price: unitPrice,
+        cost_price: costPrice,
+        subtotal: lineSubtotal,
+      });
+    }
+
+    subtotal = Number(subtotal.toFixed(2));
+    if (discountAmount > subtotal) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'قيمة الخصم لا يمكن أن تتجاوز إجمالي الفاتورة' });
+    }
+
+    const baseAfterDiscount = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+    const extraChargeFinal = Number(
+      (extraValAmount + (baseAfterDiscount * extraRateAmount) / 100).toFixed(2)
+    );
+    const extraChargeTitle =
+      extraChargeFinal > 0 ? (String(extra_charge_name || '').trim().slice(0, 100) || 'إضافة') : '';
+    const totalAmount = Number(
+      (baseAfterDiscount + deliveryFeeAmount + extraChargeFinal).toFixed(2)
+    );
+
+    let effectivePaid = totalAmount;
+    let remainingAmount = 0;
+    let changeAmount = 0;
+    let paymentStatus = 'PAID';
+
+    if (isPartialSale) {
+      const parsedPaid =
+        paid_amount !== undefined && paid_amount !== null && paid_amount !== ''
+          ? Number(paid_amount)
+          : NaN;
+
+      if (!Number.isFinite(parsedPaid) || parsedPaid <= 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: 'يرجى إدخال المبلغ المسدد (أكبر من صفر)، أو اختيار زر "الأجل" إذا لم يُسدد شيء',
+        });
+      }
+      if (parsedPaid >= totalAmount) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: 'المبلغ المدفوع يغطي كامل الفاتورة — اختر طريقة الدفع الكاملة بدلاً من "سداد"',
+        });
+      }
+
+      effectivePaid = Number(parsedPaid.toFixed(2));
+      remainingAmount = Number((totalAmount - effectivePaid).toFixed(2));
+      changeAmount = 0;
+      paymentStatus = 'PARTIAL';
+    } else if (isCreditSale) {
+      effectivePaid = 0;
+      remainingAmount = totalAmount;
+      changeAmount = 0;
+      paymentStatus = totalAmount > 0 ? 'UNPAID' : 'PAID';
+    } else {
+      const finalPaid =
+        paid_amount !== undefined && paid_amount !== null && paid_amount !== ''
+          ? Number(paid_amount)
+          : totalAmount;
+
+      if (!Number.isFinite(finalPaid) || finalPaid < 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'المبلغ المدفوع غير صالح' });
+      }
+
+      if (storedPaymentMethod === 'cash' && finalPaid < totalAmount) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: `المبلغ المدفوع (${finalPaid.toFixed(2)}) أقل من صافي الفاتورة (${totalAmount.toFixed(2)}) — استخدم زر "سداد" أو "الأجل"`,
+        });
+      }
+
+      effectivePaid = storedPaymentMethod === 'cash' ? Number(finalPaid.toFixed(2)) : totalAmount;
+      changeAmount =
+        storedPaymentMethod === 'cash'
+          ? Math.max(0, Number((effectivePaid - totalAmount).toFixed(2)))
+          : 0;
+      remainingAmount = 0;
+      paymentStatus = 'PAID';
+    }
+
+    const invoiceNumber = generateInvoiceNumber();
+
+    const invoiceRes = await client.query(
+      `INSERT INTO sales_invoices (
+         invoice_number, shift_id, user_id, customer_name, customer_id,
+         subtotal, discount, delivery_fee, delivery_paid_from_drawer,
+         extra_charge_name, extra_charge_rate, extra_charge_value, extra_charge_amount,
+         total_amount, payment_method, paid_amount, remaining_amount,
+         change_amount, payment_status, status, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'COMPLETED', NOW())
+       RETURNING *`,
+      [
+        invoiceNumber,
+        activeShift.id,
+        userId,
+        finalCustomerName,
+        resolvedCustomerId,
+        subtotal,
+        Number(discountAmount.toFixed(2)),
+        deliveryFeeAmount,
+        deliveryPaidDrawer,
+        extraChargeTitle,
+        extraRateAmount,
+        extraValAmount,
+        extraChargeFinal,
+        totalAmount,
+        storedPaymentMethod,
+        effectivePaid,
+        remainingAmount,
+        changeAmount,
+        paymentStatus,
+      ]
+    );
+
+    const invoice = invoiceRes.rows[0];
+    const insertedItems = [];
+
+    for (const item of preparedItems) {
+      const { allocations, weighted_unit_cost } = await deductFromOldestBatches(
+        client,
+        item.product_id,
+        item.quantity
+      );
+
+      const effectiveCost = weighted_unit_cost > 0 ? weighted_unit_cost : item.cost_price;
+
+      const itemRes = await client.query(
+        `INSERT INTO sales_items (
+           invoice_id, product_id, product_name, quantity,
+           unit_price, cost_price, subtotal, returned_quantity
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
+         RETURNING *`,
+        [
+          invoice.id,
+          item.product_id,
+          item.product_name,
+          item.quantity,
+          item.unit_price,
+          effectiveCost,
+          item.subtotal,
+        ]
+      );
+      const savedSaleItem = itemRes.rows[0];
+      insertedItems.push(savedSaleItem);
+
+      for (const alloc of allocations) {
+        await client.query(
+          `INSERT INTO sales_item_batches (sale_item_id, batch_id, quantity, returned_quantity)
+           VALUES ($1, $2, $3, 0)`,
+          [savedSaleItem.id, alloc.batch_id, alloc.quantity]
+        );
+      }
+
+      const batchNote = allocations
+        .map((a) => {
+          const expStr = formatDateOnly(a.expiry_date);
+          return `تشغيلة #${a.batch_id} (×${a.quantity}${expStr ? ` / صلاحية: ${expStr}` : ''})`;
+        })
+        .join('، ');
+
+      await client.query(
+        `INSERT INTO stock_movements (
+           product_id, change_qty, movement_type, reference_id, notes, user_id, created_at
+         )
+         VALUES ($1, $2, 'SALE', $3, $4, $5, NOW())`,
+        [
+          item.product_id,
+          -item.quantity,
+          invoice.id,
+          `فاتورة بيع رقم ${invoice.invoice_number} | ${batchNote}`,
+          userId,
+        ]
+      );
+    }
+
+    const collectedAmount = roundMoney(Math.max(0, effectivePaid - changeAmount));
+    if (collectedAmount > 0 && !isCreditSale) {
+      await applyTreasuryMovement(client, {
+        voucherType: 'in',
+        amount: collectedAmount,
+        treasuryId: treasury_id,
+        paymentMethod: storedPaymentMethod,
+        partyType: resolvedCustomerId ? 'customer' : null,
+        partyId: resolvedCustomerId,
+        notes: `تحصيل فاتورة بيع ${invoice.invoice_number} - ${finalCustomerName}`,
+        userId,
+        enforceSufficientBalance: false,
+      });
+    }
+
+    if (deliveryPaidDrawer && deliveryFeeAmount > 0) {
+      await applyTreasuryMovement(client, {
+        voucherType: 'out',
+        amount: deliveryFeeAmount,
+        treasuryId: treasury_id,
+        paymentMethod: 'cash',
+        partyType: null,
+        partyId: null,
+        notes: `مصاريف توصيل من الدرج - فاتورة ${invoice.invoice_number}`,
+        userId,
+        enforceSufficientBalance: false,
+      });
+    }
+
+    await client.query('COMMIT');
+    await safeAudit(
+      userId,
+      'CREATE_SALE',
+      `فاتورة بيع ${invoice.invoice_number} (${storedPaymentMethod}/${paymentStatus}) للعميل ${finalCustomerName} | الإجمالي: ${totalAmount.toFixed(2)} | توصيل: ${deliveryFeeAmount.toFixed(2)}${deliveryPaidDrawer ? ' (من الدرج)' : ''} | إضافة: ${extraChargeFinal.toFixed(2)} (${extraChargeTitle || '-'}) | المسدد: ${effectivePaid.toFixed(2)} | المتبقي: ${remainingAmount.toFixed(2)}`
+    );
+
+    res.status(201).json({
+      message: isCreditSale
+        ? `تم حفظ الفاتورة الآجلة (${invoice.invoice_number}) على حساب "${finalCustomerName}"`
+        : isPartialSale
+        ? `تم حفظ الفاتورة (${invoice.invoice_number}) — مسدد ${effectivePaid.toFixed(2)} ج.م ومتبقي ${remainingAmount.toFixed(2)} ج.م`
+        : `تم حفظ الفاتورة (${invoice.invoice_number}) وتحديث المخزون بنجاح`,
+      invoice: {
+        ...formatInvoiceRow(invoice),
+        items: insertedItems,
+      },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('CREATE SALE ERROR:', err);
+    const status = err.status || 500;
+    res.status(status).json({
+      message: status === 400 ? err.message : 'حدث خطأ أثناء حفظ الفاتورة',
+      error: err.message,
+    });
+  } finally {
+    client.release();
+  }
+});
+
 // ============================================================
 // 4. المرتجعات الجزئية والكلية (Partial / Full Returns)
 // ============================================================
@@ -601,6 +994,8 @@ router.post('/sales/:id/return-items', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ message: 'طريقة رد المبلغ غير مدعومة' });
     }
+
+    const refundLabelAr = PAYMENT_LABELS_AR[normalizedRefund] || normalizedRefund;
 
     const itemsRes = await client.query(
       `SELECT * FROM sales_items WHERE invoice_id = $1 FOR UPDATE`,
@@ -673,7 +1068,7 @@ router.post('/sales/:id/return-items', async (req, res) => {
           saleItem.product_id,
           qty,
           invoice.id,
-          `مرتجع فاتورة ${invoice.invoice_number} (${normalizedRefund}) - ${String(reason || '').trim()}`,
+          `مرتجع فاتورة ${invoice.invoice_number} (${refundLabelAr}) - ${String(reason || '').trim()}`,
           userId,
         ]
       );
@@ -721,15 +1116,33 @@ router.post('/sales/:id/return-items', async (req, res) => {
         partyId: invoice.customer_id || null,
         notes: `مرتجع فاتورة ${invoice.invoice_number} - ${String(reason || '').trim()}`,
         userId,
-        enforceSufficientBalance: false,
+        enforceSufficientBalance: true,
       });
+    } else if (roundedRefund > 0 && normalizedRefund === 'credit' && invoice.customer_id) {
+      await client.query('SAVEPOINT cust_ret_sp');
+      try {
+        await client.query(
+          `INSERT INTO customer_payments (customer_id, amount, payment_method, notes, user_id, created_at)
+           VALUES ($1, $2, 'credit_return', $3, $4, NOW())`,
+          [
+            invoice.customer_id,
+            roundedRefund,
+            `مرتجع آجل فاتورة ${invoice.invoice_number} - ${String(reason || '').trim()}`,
+            userId,
+          ]
+        );
+        await client.query('RELEASE SAVEPOINT cust_ret_sp');
+      } catch (payErr) {
+        await client.query('ROLLBACK TO SAVEPOINT cust_ret_sp');
+        console.warn('CUSTOMER_CREDIT_RETURN_SYNC_SKIPPED:', payErr.message);
+      }
     }
 
     await client.query('COMMIT');
     await safeAudit(
       userId,
       'RETURN_SALE',
-      `مرتجع (${newStatus}) على فاتورة ${invoice.invoice_number} بقيمة ${roundedRefund.toFixed(2)} (${normalizedRefund}) | المتبقي: ${nextRemaining.toFixed(2)}`
+      `مرتجع (${newStatus}) على فاتورة ${invoice.invoice_number} بقيمة ${roundedRefund.toFixed(2)} (${refundLabelAr}) | المتبقي: ${nextRemaining.toFixed(2)}`
     );
 
     res.json({
@@ -774,9 +1187,11 @@ router.post('/returns/direct', async (req, res) => {
   }
 
   const normalizedRefund = String(refund_method || 'cash').trim().toLowerCase();
-  if (!ALLOWED_SETTLEMENT_METHODS.includes(normalizedRefund)) {
+  if (!ALLOWED_PAYMENT_METHODS.includes(normalizedRefund)) {
     return res.status(400).json({ message: 'طريقة رد المبلغ غير مدعومة' });
   }
+
+  const refundLabelAr = PAYMENT_LABELS_AR[normalizedRefund] || normalizedRefund;
 
   const client = await pool.connect();
   try {
@@ -830,7 +1245,7 @@ router.post('/returns/direct', async (req, res) => {
       await client.query(
         `INSERT INTO stock_movements (product_id, change_qty, movement_type, reference_id, notes, user_id, created_at)
          VALUES ($1, $2, 'SALE_RETURN', NULL, $3, $4, NOW())`,
-        [product.id, qty, `${cleanReason} (${normalizedRefund})`, userId]
+        [product.id, qty, `${cleanReason} (${refundLabelAr})`, userId]
       );
 
       returnedSummary.push({
@@ -842,7 +1257,7 @@ router.post('/returns/direct', async (req, res) => {
       });
     }
 
-    if (totalRefund > 0) {
+    if (totalRefund > 0 && normalizedRefund !== 'credit') {
       await applyTreasuryMovement(client, {
         voucherType: 'out',
         amount: totalRefund,
@@ -852,7 +1267,7 @@ router.post('/returns/direct', async (req, res) => {
         partyId: customer_id ? Number(customer_id) : null,
         notes: `${cleanReason}${customer_name ? ` - عميل: ${customer_name}` : ''}`,
         userId,
-        enforceSufficientBalance: false,
+        enforceSufficientBalance: true,
       });
     }
 
@@ -860,7 +1275,7 @@ router.post('/returns/direct', async (req, res) => {
     await safeAudit(
       userId,
       'DIRECT_RETURN_SALE',
-      `مرتجع مباشر بدون فاتورة بقيمة ${totalRefund.toFixed(2)} (${normalizedRefund})`
+      `مرتجع مباشر بدون فاتورة بقيمة ${totalRefund.toFixed(2)} (${refundLabelAr})`
     );
     res.status(201).json({
       message: 'تم تسجيل المرتجع المباشر بنجاح',

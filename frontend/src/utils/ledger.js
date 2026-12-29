@@ -29,11 +29,13 @@ export function buildCustomerLedger(
   for (const pay of payments) {
     const dt = new Date(pay.created_at);
     const amt = Number(pay.amount || 0);
+    const methodKey = String(pay.payment_method || '').toLowerCase();
+    const isCreditReturn = methodKey === 'credit_return' || methodKey === 'credit';
     events.push({
       key: `pay-${pay.id}`,
       dateObj: dt,
-      typeLabel: 'قبض',
-      badgeCls: 'df-badge-info',
+      typeLabel: isCreditReturn ? 'مرتجع آجل' : 'قبض',
+      badgeCls: isCreditReturn ? 'df-badge-warning' : 'df-badge-info',
       debit: 0,
       credit: amt,
       refNo: pay.voucher_id ? `V-${pay.voucher_id}` : `P-${pay.id}`,

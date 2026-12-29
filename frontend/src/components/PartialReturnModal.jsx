@@ -11,6 +11,7 @@ import {
   CreditCard,
   Smartphone,
   Wallet,
+  Clock,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -24,13 +25,14 @@ import { useCompany } from '../context/CompanyContext';
 import { AlertBanner, Modal } from './ui';
 import '../styles/partialReturn.css';
 
-const ALLOWED_METHODS = ['cash', 'visa', 'instapay', 'wallet'];
+const ALLOWED_METHODS = ['cash', 'visa', 'instapay', 'wallet', 'credit'];
 
 const REFUND_METHODS = [
   { id: 'cash', label: 'نقدي', Icon: Banknote },
   { id: 'visa', label: 'فيزا', Icon: CreditCard },
   { id: 'instapay', label: 'إنستاباي', Icon: Smartphone },
   { id: 'wallet', label: 'محفظة', Icon: Wallet },
+  { id: 'credit', label: 'آجل', Icon: Clock },
 ];
 
 const getReturnedQty = (item) => Number(item.returned_quantity ?? item.returned_qty ?? 0);
@@ -720,6 +722,13 @@ export default function PartialReturnModal({
                 </button>
               ))}
             </div>
+            {refundMethod === 'credit' && (
+              <AlertBanner
+                type="info"
+                text="المرتجع الآجل لا يخصم أي مبلغ من الخزينة؛ تأكد من توثيقه في الملاحظات أو ربطه بحساب العميل."
+                style={{ marginTop: 8, marginBottom: 0 }}
+              />
+            )}
           </div>
 
           <div>
@@ -947,6 +956,13 @@ export default function PartialReturnModal({
                     </button>
                   ))}
                 </div>
+                {refundMethod === 'credit' && (
+                  <AlertBanner
+                    type="info"
+                    text="سيُسجَّل المرتجع كآجل بدون خصم من الخزينة (وإذا كان على الفاتورة متبقي يُخصم منه)."
+                    style={{ marginTop: 8, marginBottom: 0 }}
+                  />
+                )}
               </div>
 
               <div>
@@ -966,4 +982,3 @@ export default function PartialReturnModal({
     </Modal>
   );
 }
-

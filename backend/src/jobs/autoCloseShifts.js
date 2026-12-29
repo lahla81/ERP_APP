@@ -3,43 +3,43 @@ const pool = require('../config/db');
 
 const CRON_SCHEDULE = '0 * * * *';
 const STALE_SHIFT_HOURS = 9;
-const AUTO_CLOSE_NOTE =
-  '[إغلاق تلقائي لتجاوز 12 ساعة دون إغلاق يدوي - يتطلب جرد الدرج]';
+const AUTO_CLOSE_NOTE = `[إغلاق تلقائي لتجاوز ${STALE_SHIFT_HOURS} ساعات دون إغلاق يدوي - يتطلب جرد الدرج]`;
 
 const SHIFT_CASH_SUMMARY_QUERY = `
   SELECT
-    COALESCE(SUM(CASE WHEN LOWER(inv.payment_method) = 'cash'
-      THEN GREATEST(0, COALESCE(inv.paid_amount, inv.total_amount) - COALESCE(inv.change_amount, 0))
-      ELSE 0 END), 0) AS cash_sales,
+    COALESCE(SUM(CASE WHEN LOWER(COALESCE(inv.payment_method, '')) = 'cash'
+      THEN GREATEST(0::numeric, COALESCE(inv.paid_amount, inv.total_amount, 0)::numeric - COALESCE(inv.change_amount, 0)::numeric)
+      ELSE 0::numeric END), 0::numeric) AS cash_sales,
     COALESCE(SUM(CASE WHEN COALESCE(inv.delivery_paid_from_drawer, FALSE) = TRUE
-      THEN COALESCE(inv.delivery_fee, 0) ELSE 0 END), 0) AS delivery_cash_paid,
+      THEN COALESCE(inv.delivery_fee, 0)::numeric ELSE 0::numeric END), 0::numeric) AS delivery_cash_paid,
     COALESCE(SUM(
-      CASE WHEN LOWER(inv.payment_method) = 'cash' THEN
+      CASE WHEN LOWER(COALESCE(inv.payment_method, '')) = 'cash' THEN
         LEAST(
-          GREATEST(0, COALESCE(inv.paid_amount, inv.total_amount) - COALESCE(inv.change_amount, 0)),
+          GREATEST(0::numeric, COALESCE(inv.paid_amount, inv.total_amount, 0)::numeric - COALESCE(inv.change_amount, 0)::numeric),
           CASE
-            WHEN inv.subtotal > 0
-              THEN COALESCE(r.raw_return_val, 0) * (inv.total_amount::numeric / inv.subtotal::numeric)
-            ELSE 0
+            WHEN COALESCE(inv.subtotal, 0)::numeric > 0
+              THEN COALESCE(r.raw_return_val, 0::numeric) * (COALESCE(inv.total_amount, 0)::numeric / inv.subtotal::numeric)
+            ELSE 0::numeric
           END
         )
-      ELSE 0 END
-    ), 0) AS cash_returns
+      ELSE 0::numeric END
+    ), 0::numeric) AS cash_returns
   FROM sales_invoices inv
   LEFT JOIN (
     SELECT
       si.invoice_id,
-      SUM(si.returned_quantity * si.unit_price) AS raw_return_val
+      SUM(COALESCE(si.returned_quantity, 0)::numeric * COALESCE(si.unit_price, 0)::numeric) AS raw_return_val
     FROM sales_items si
     WHERE COALESCE(si.returned_quantity, 0) > 0
     GROUP BY si.invoice_id
   ) r ON r.invoice_id = inv.id
-  WHERE inv.shift_id = $1
+  WHERE inv.shift_id = $1::int
     AND COALESCE(UPPER(inv.status), 'COMPLETED') <> 'CANCELLED'
 `;
 
 const calculateShiftExpectedCash = async (client, shift) => {
-  const { rows } = await client.query(SHIFT_CASH_SUMMARY_QUERY, [shift.id]);
+  const shiftId = Number(shift.id);
+  const { rows } = await client.query(SHIFT_CASH_SUMMARY_QUERY, [shiftId]);
   const summary = rows[0] || {};
   const openingCash = Number(shift.opening_cash || 0);
   const cashSales = Number(summary.cash_sales || 0);
@@ -60,7 +60,7 @@ const closeStaleShiftsOnce = async () => {
        WHERE status = 'OPEN'
          AND opened_at <= NOW() - ($1::int * INTERVAL '1 hour')
        FOR UPDATE`,
-      [STALE_SHIFT_HOURS]
+      [Number(STALE_SHIFT_HOURS)]
     );
 
     for (const shift of staleShiftsRes.rows) {
@@ -68,11 +68,11 @@ const closeStaleShiftsOnce = async () => {
       await client.query(
         `UPDATE pos_shifts
          SET status = 'AUTO_CLOSED',
-             expected_cash = $1,
+             expected_cash = $1::numeric,
              closed_at = NOW(),
-             notes = CONCAT_WS(' | ', NULLIF(notes, ''), $2)
-         WHERE id = $3`,
-        [expectedCash, AUTO_CLOSE_NOTE, shift.id]
+             notes = CONCAT_WS(' | ', NULLIF(notes, ''), $2::text)
+         WHERE id = $3::int`,
+        [expectedCash, AUTO_CLOSE_NOTE, Number(shift.id)]
       );
     }
 
@@ -99,6 +99,8 @@ const startAutoCloseShiftsJob = () => {
     isRunning = true;
     try {
       await closeStaleShiftsOnce();
+    } catch (err) {
+      console.error('خطأ غير متوقع في جدولة إغلاق الورديات:', err);
     } finally {
       isRunning = false;
     }

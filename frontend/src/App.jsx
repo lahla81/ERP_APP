@@ -27,7 +27,6 @@ import {
   SlidersHorizontal,
   Scale,
   LineChart,
-  X,
 } from 'lucide-react';
 import { api, clearAuthSession, UNAUTHORIZED_EVENT } from './api/client';
 import { useCompany } from './context/CompanyContext';

@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import { formatMoney } from '../utils/format';
 import { useCompany } from '../context/CompanyContext';
 
-
 const toList = (res) =>
   Array.isArray(res)
     ? res
@@ -184,6 +183,11 @@ export default function TreasuryVoucherForm({ mode = 'out', canEditDatetime = tr
     const selectedTreasury = treasuries.find((t) => String(t.id) === String(treasuryId));
     if (!selectedTreasury) {
       return setMsg({ type: 'error', text: 'يرجى التأكد من تهيئة جدول الخزائن في قاعدة البيانات.' });
+    }
+
+    const availableBal = Number(selectedTreasury.balance || 0);
+    if (isOut && amt - availableBal > 0.01) {
+      return setMsg({ type: 'error', text: 'المبلغ المطلوب صرفه أكبر من رصيد الخزينة المتاح.' });
     }
 
     const allocations = Object.entries(allocMap)

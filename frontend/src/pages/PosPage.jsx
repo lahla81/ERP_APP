@@ -52,7 +52,7 @@ const PAYMENT_MODES = [
   { id: 'visa', label: 'فيزا', Icon: CreditCard },
   { id: 'instapay', label: 'إنستاباي', Icon: Smartphone },
   { id: 'wallet', label: 'محفظة', Icon: Wallet },
-  { id: 'credit', label: 'الأجل', Icon: Clock },
+  { id: 'credit', label: 'آجل', Icon: Clock },
   { id: 'partial', label: 'سداد', Icon: DollarSign },
 ];
 

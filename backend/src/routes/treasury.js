@@ -706,8 +706,13 @@ router.delete('/vouchers/:id', authenticate, authorizeAny(['treasury.manage', 't
       const trRes = await client.query('SELECT balance FROM treasuries WHERE id = $1 FOR UPDATE', [row.treasury_id]);
       const curBal = roundMoney(trRes.rows[0]?.balance);
       const delta = row.voucher_type === 'in' ? -roundMoney(row.amount) : roundMoney(row.amount);
+      const nextBal = roundMoney(curBal + delta);
+      if (nextBal < 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'لا يمكن حذف السند لأن ذلك سيجعل رصيد الخزينة سالباً' });
+      }
 
-      await client.query('UPDATE treasuries SET balance = $1 WHERE id = $2', [roundMoney(curBal + delta), row.treasury_id]);
+      await client.query('UPDATE treasuries SET balance = $1 WHERE id = $2', [nextBal, row.treasury_id]);
       await client.query('DELETE FROM treasury_vouchers WHERE id = $1', [row.id]);
     }
 
